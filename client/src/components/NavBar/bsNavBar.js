@@ -647,6 +647,23 @@ class NavBar extends React.Component {
                   >
                     Suicide Risk Screening (C-SSRS)
                   </NavDropdown.Item>
+                  <NavDropdown.Item
+                    eventKey="link-889"
+                    onClick={() => {
+                      document
+                        .querySelector(".Submit-a-Form-nav > a")
+                        .classList.add("active");
+                      document
+                        .querySelector(".Manage-Account-nav > a")
+                        .classList.remove("active");
+                      document
+                        .querySelector(".Training-nav > a")
+                        .classList.remove("active");
+                      this.props.toggleDisplay("DischargeSummary");
+                    }}
+                  >
+                    Discharge Summary
+                  </NavDropdown.Item>
 
                   <NavDropdown.Item
                     eventKey="link-812"

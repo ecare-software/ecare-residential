@@ -1,6 +1,6 @@
 // Server-side integrity checks shared by the single-client form routes
 // (searchLog, clientRefusal, roomCheck, clothingInventory, cssrsScreening,
-// medicationDestruction). The browser runs its own versions of
+// medicationDestruction, dischargeSummary). The browser runs its own versions of
 // some of these, but the API is reachable directly, so nothing here may
 // rely on the client having validated first.
 

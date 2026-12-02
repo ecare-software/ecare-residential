@@ -23,7 +23,7 @@ const fetchAllClients = async ([homeId]) => {
   return await Axios.get(`/api/client/${homeId}?summary=true`);
 };
 
-const Clients = ({ showClientForm, userObj, doToggleClientDisplay }) => {
+const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischargeSummary }) => {
   const [showClients, setShowClients] = useState(showClientForm);
   const [selectedView, setSelectedView] = useState("facesheet");
   const [isClientSelected, setIsClientSelected] = useState(false);
@@ -143,7 +143,7 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay }) => {
     if (
       window.confirm(
         `Are you sure you want to ${
-          active ? "activate" : "deactivate"
+          active ? "activate" : "discharge"
         } this client?`
       )
     ) {
@@ -248,7 +248,15 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay }) => {
                 <button
                   className="btn btn-link extraInfoButton"
                   onClick={() => {
-                    deleteClientCall(client, !showActive);
+                    // Discharge opens the Discharge Summary for this child;
+                    // submitting it is what moves them to Inactive (see
+                    // routes/api/dischargeSummary.js). Activate still flips
+                    // the flag directly.
+                    if (showActive && openDischargeSummary) {
+                      openDischargeSummary(client._id);
+                    } else {
+                      deleteClientCall(client, !showActive);
+                    }
                   }}
                 >
                   <span
@@ -258,7 +266,7 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay }) => {
                       cursor: "pointer",
                     }}
                   >
-                    {showActive ? "Deactivate" : "Activate"}
+                    {showActive ? "Discharge" : "Activate"}
                   </span>
                 </button>
               </Col>

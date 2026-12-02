@@ -18,6 +18,7 @@ const SearchLog = require("../../models/SearchLog");
 const ClientRefusal = require("../../models/ClientRefusal");
 const MedicationDestruction = require("../../models/MedicationDestruction");
 const CssrsScreening = require("../../models/CssrsScreening");
+const DischargeSummary = require("../../models/DischargeSummary");
 
 const getApprovalFilter = (status) => {
   if (status == "true") {
@@ -266,6 +267,17 @@ router.get("/count/:status/:homeId/:lastEditDateAfter", async (req, res) => {
   } catch (e) {
     console.log(`Error loading CssrsScreening -  ${e}`);
   }
+  try {
+    formPromises.push(
+      DischargeSummary.countDocuments({
+        homeId: authUser.homeId,
+        approved,
+        ...dateFilter,
+      })
+    );
+  } catch (e) {
+    console.log(`Error loading DischargeSummary -  ${e}`);
+  }
 
   let completedPromisses;
   try {
@@ -451,6 +463,15 @@ router.get("/count/:homeId", async (req, res) => {
     );
   } catch (e) {
     console.log(`Error loading CssrsScreening -  ${e}`);
+  }
+  try {
+    formPromises.push(
+      DischargeSummary.countDocuments({
+        homeId: authUser.homeId,
+      })
+    );
+  } catch (e) {
+    console.log(`Error loading DischargeSummary -  ${e}`);
   }
 
   let completedPromisses;
