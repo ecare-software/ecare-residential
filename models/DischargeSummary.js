@@ -163,6 +163,16 @@ const DischargeSummarySchema = new Schema({
   },
 });
 
+// At most one draft per child, enforced by the database: the route checks
+// first (findOtherDraft), but two requests at the same moment could both
+// pass that check. A second IN PROGRESS insert (or move) for the same child
+// fails with E11000, which the route reports as "already has a draft".
+// Submitted summaries are outside the index, so a child can have any number.
+DischargeSummarySchema.index(
+  { homeId: 1, clientId: 1 },
+  { unique: true, partialFilterExpression: { status: "IN PROGRESS" } }
+);
+
 module.exports = DischargeSummary = mongoose.model(
   "dischargeSummary",
   DischargeSummarySchema

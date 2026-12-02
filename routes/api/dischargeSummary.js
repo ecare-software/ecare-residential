@@ -16,6 +16,7 @@ const { applyCreateDateEdit } = require("../../utils/applyCreateDateEdit");
 const { isAdminUser } = require("../../utils/adminRoles");
 const {
   createDateError,
+  dateOnlyError,
   resolveHomeClient,
   missingRequiredFields,
   canEditForm,
@@ -59,25 +60,44 @@ const REQUIRED_FIELDS = [
 ];
 
 // <input type="date"> values. Blank is allowed (on a draft, or for the
-// optional effective date); anything entered must be a real date.
-const DATE_FIELDS = [
-  { key: "noticeDate", label: "Notice Date" },
-  { key: "effectiveDischargeDate", label: "Effective Discharge Date" },
-];
+// optional effective date); anything entered must be a real date in range.
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const EARLIEST_DISCHARGE_DATE = "2000-01-01";
+// The effective date may be ahead of the notice (a 14-day notice, say), but
+// not implausibly far - a mistyped year would otherwise be copied onto the
+// child's Face Sheet as their discharge date.
+const MAX_DAYS_AHEAD = 366;
+
+function effectiveDateError(value) {
+  const label = "Effective Discharge Date";
+  const parsed = new Date(`${value}T00:00:00Z`);
+  if (
+    typeof value !== "string" ||
+    !DATE_RE.test(value) ||
+    Number.isNaN(parsed.getTime()) ||
+    parsed.toISOString().slice(0, 10) !== value
+  ) {
+    return `${label} must be a valid date.`;
+  }
+  const latest = new Date(Date.now() + MAX_DAYS_AHEAD * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+  if (value < EARLIEST_DISCHARGE_DATE || value > latest) {
+    return `${label} must be between ${EARLIEST_DISCHARGE_DATE} and one year from today.`;
+  }
+  return null;
+}
 
 function dateFieldError(fields) {
-  for (const { key, label } of DATE_FIELDS) {
-    const value = fields[key];
-    if (!value) continue;
-    const parsed = new Date(`${value}T00:00:00Z`);
-    if (
-      !DATE_RE.test(value) ||
-      Number.isNaN(parsed.getTime()) ||
-      parsed.toISOString().slice(0, 10) !== value
-    ) {
-      return `${label} must be a valid date.`;
-    }
+  // The notice has already been given, so it gets the shared not-in-the-
+  // future / not-before-2000 rules every other form date uses.
+  if (fields.noticeDate) {
+    const error = dateOnlyError(fields.noticeDate, "Notice Date");
+    if (error) return error;
+  }
+  if (fields.effectiveDischargeDate) {
+    const error = effectiveDateError(fields.effectiveDischargeDate);
+    if (error) return error;
   }
   return null;
 }
@@ -159,6 +179,44 @@ function approvalFields(approved, authUser) {
       };
 }
 
+const alreadyDischargedError = (name) =>
+  `${name || "This child"} has already been discharged (they're Inactive on the Clients page). ` +
+  "Reactivate them first if this summary should discharge them.";
+const existingDraftError = (name) =>
+  `${name || "This child"} already has a draft Discharge Summary. ` +
+  "Open the Discharge Summary form and select them (or use Discharge on Manage Clients) to continue it.";
+
+// Returned (400) whenever a request would give a child a second draft -
+// from the checks below or the unique index on the model. The browser
+// recognizes DRAFT_EXISTS and pauses autosave until the child is changed,
+// rather than repeating the error on every autosave.
+const DRAFT_EXISTS = "DRAFT_EXISTS";
+const draftExistsBody = (name) => ({ error: existingDraftError(name), code: DRAFT_EXISTS });
+// E11000 from the partial unique index in models/DischargeSummary.js: two
+// requests raced past findOtherDraft for the same child.
+const isDuplicateDraftError = (err) => Boolean(err && err.code === 11000);
+
+// Whether the child is still active - the only children a summary may be
+// started for or submitted for. null if they aren't a client of this home.
+async function isClientActive(authUser, clientId) {
+  try {
+    const client = await Client.findOne({ _id: clientId, homeId: authUser.homeId }).select("active");
+    if (!client) return null;
+    return client.active !== false;
+  } catch (e) {
+    return null; // CastError from a malformed id
+  }
+}
+
+// Another IN PROGRESS summary for this child, if there is one. Each child
+// gets at most one draft, so the Discharge button and the form's child
+// picker always resume the same one.
+function findOtherDraft(authUser, clientId, excludeId) {
+  const query = { homeId: authUser.homeId, clientId, status: "IN PROGRESS" };
+  if (excludeId) query._id = { $ne: excludeId };
+  return DischargeSummary.findOne(query).select("_id");
+}
+
 // Marks the summary's child inactive with a discharge date: the summary's
 // effective discharge date, else the date it was created. (The browser sends
 // createDate as local wall-clock time in ISO form, so its date part is the
@@ -170,19 +228,36 @@ async function dischargeClient(authUser, form) {
     const createDate = form.createDate ? new Date(form.createDate) : new Date();
     const dischargeDate =
       form.effectiveDischargeDate || createDate.toISOString().slice(0, 10);
+    // Only a child who is still active - never move an earlier discharge's
+    // date (the submit paths check this first; this guards a race).
     const result = await Client.updateOne(
-      { _id: form.clientId, homeId: authUser.homeId },
+      { _id: form.clientId, homeId: authUser.homeId, active: { $ne: false } },
       { $set: { active: false, childMeta_dischargeDate: dischargeDate } }
     );
     const matched = result.n !== undefined ? result.n : result.matchedCount;
-    return matched > 0;
+    if (matched > 0) return "discharged";
+    // Not updated: tell "someone else made them Inactive just now" apart
+    // from a real failure, so the browser doesn't report an error for a
+    // child who is in fact discharged.
+    return (await isClientActive(authUser, form.clientId)) === false
+      ? "alreadyInactive"
+      : "failed";
   } catch (err) {
     console.error("Error discharging client from Discharge Summary:", err);
-    return false;
+    return "failed";
   }
 }
 
+// What the response tells the browser about the child's record.
+function dischargeResult(outcome) {
+  return {
+    clientDischarged: outcome === "discharged",
+    clientAlreadyInactive: outcome === "alreadyInactive",
+  };
+}
+
 router.post("/", async (req, res) => {
+  let childName = "";
   try {
     const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.body.homeId);
     if (errorResponse) {
@@ -210,6 +285,14 @@ router.post("/", async (req, res) => {
       return res.status(400).json({ error: CLIENT_REQUIRED_ERROR });
     }
     Object.assign(fields, client);
+    childName = client.childMeta_name;
+
+    if ((await isClientActive(authUser, client.clientId)) === false) {
+      return res.status(400).json({ error: alreadyDischargedError(client.childMeta_name) });
+    }
+    if (await findOtherDraft(authUser, client.clientId)) {
+      return res.status(400).json(draftExistsBody(client.childMeta_name));
+    }
 
     const invalidDate = dateFieldError(fields);
     if (invalidDate) {
@@ -242,10 +325,13 @@ router.post("/", async (req, res) => {
     const saved = await newDischargeSummary.save();
     const response = saved.toObject();
     if (status === "COMPLETED") {
-      response.clientDischarged = await dischargeClient(authUser, saved);
+      Object.assign(response, dischargeResult(await dischargeClient(authUser, saved)));
     }
     res.json(response);
   } catch (err) {
+    if (isDuplicateDraftError(err)) {
+      return res.status(400).json(draftExistsBody(childName));
+    }
     console.error("Error creating Discharge Summary:", err);
     res.status(500).json({ error: "Failed to create Discharge Summary" });
   }
@@ -327,6 +413,7 @@ router.get(
 );
 
 router.put("/:homeId/:formId/", async (req, res) => {
+  let childName = "";
   try {
     const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
     if (errorResponse) {
@@ -371,6 +458,13 @@ router.put("/:homeId/:formId/", async (req, res) => {
       if (!client) {
         return res.status(400).json({ error: CLIENT_REQUIRED_ERROR });
       }
+      if ((await isClientActive(authUser, client.clientId)) === false) {
+        return res.status(400).json({ error: alreadyDischargedError(client.childMeta_name) });
+      }
+      childName = client.childMeta_name;
+      if (await findOtherDraft(authUser, client.clientId, existing._id)) {
+        return res.status(400).json(draftExistsBody(client.childMeta_name));
+      }
       Object.assign(updates, client);
     }
 
@@ -406,6 +500,14 @@ router.put("/:homeId/:formId/", async (req, res) => {
         return res.status(400).json({
           error: `Please complete the following field(s): ${missing.join(", ")}`,
         });
+      }
+    }
+
+    if (isSubmitting) {
+      const clientId = updates.clientId || existing.clientId;
+      if ((await isClientActive(authUser, clientId)) === false) {
+        const name = updates.childMeta_name || existing.childMeta_name;
+        return res.status(400).json({ error: alreadyDischargedError(name) });
       }
     }
 
@@ -455,10 +557,13 @@ router.put("/:homeId/:formId/", async (req, res) => {
     // of a submitted summary don't touch the child's record again (an admin
     // may have reactivated them since).
     if (isSubmitting) {
-      response.clientDischarged = await dischargeClient(authUser, updated);
+      Object.assign(response, dischargeResult(await dischargeClient(authUser, updated)));
     }
     res.json(response);
   } catch (err) {
+    if (isDuplicateDraftError(err)) {
+      return res.status(400).json(draftExistsBody(childName));
+    }
     // Also catches a malformed :formId (CastError).
     console.error("Error updating Discharge Summary:", err);
     res.status(500).json({ error: "Failed to update Discharge Summary" });

@@ -153,11 +153,22 @@ class FaceSheet extends Component {
     // in routes/api/client.js) via the httpOnly authToken cookie set at
     // login - no identity needs to be attached to the request here.
     if (this.props.valuesSet) {
+      // Send the discharge date only if it was changed here. A submitted
+      // Discharge Summary sets it while this sheet may be open, and saving
+      // the value loaded earlier would overwrite that. (`active` is never
+      // taken from a Face Sheet save - see routes/api/client.js.)
+      const dischargeDateSent =
+        (currentState.childMeta_dischargeDate || "") !== this.loadedDischargeDate;
+      if (!dischargeDateSent) delete currentState.childMeta_dischargeDate;
+      delete currentState.active;
       Axios.put(
         `/api/client/${this.state.homeId}/${this.state._id}`,
         currentState
       )
         .then((res) => {
+          if (dischargeDateSent) {
+            this.loadedDischargeDate = currentState.childMeta_dischargeDate || "";
+          }
           window.scrollTo(0, 0);
           this.toggleSuccessAlert();
           setTimeout(this.toggleSuccessAlert, 3000);
@@ -233,6 +244,8 @@ class FaceSheet extends Component {
   };
 
   setValues = () => {
+    // The discharge date as loaded - see submit(): it's only sent if edited.
+    this.loadedDischargeDate = this.props.formData.childMeta_dischargeDate || "";
     this.setState({ ...this.state, ...this.props.formData });
   };
 

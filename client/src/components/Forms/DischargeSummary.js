@@ -31,6 +31,51 @@ const localNowIso = () =>
 // "YYYY-MM-DD" for a date input.
 const localToday = () => localNowIso().slice(0, 10);
 
+// Today's local date plus `days`, as "YYYY-MM-DD".
+const localDatePlus = (days) =>
+  new Date(new Date(localNowIso()).getTime() + days * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+// Date limits, mirroring routes/api/dischargeSummary.js: the notice can't
+// be in the future; the effective date may be, by up to a year (one day
+// short of the server's limit, so time zones can't straddle it).
+const EARLIEST_DATE = "2000-01-01";
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_LIMITS = {
+  noticeDate: {
+    max: () => localToday(),
+    message: "Notice Date must be a date from 2000-01-01 to today.",
+  },
+  effectiveDischargeDate: {
+    max: () => localDatePlus(365),
+    message: "Effective Discharge Date must be between 2000-01-01 and one year from today.",
+  },
+};
+
+// Fields that hold what someone typed for this child (not values filled
+// in automatically), used to warn before replacing them.
+const TYPED_FIELDS = [
+  "provider",
+  "resourceId",
+  "serviceType",
+  "noticeType",
+  "dischargeStatus",
+  "summaryOfDischarge",
+  "reasonForDischarge",
+  "interventions",
+  "functioningAndNeeds",
+  "recommendations",
+  "receivingPlacement",
+  "effectiveDischargeDate",
+  "currentHospital",
+  "cpsSupervisor",
+  "documentationReviewed",
+];
+
+// The server's code for "this child already has a draft".
+const DRAFT_EXISTS = "DRAFT_EXISTS";
+
 // Required before Submit (Finish Later saves whatever is there). Mirrors
 // REQUIRED_FIELDS in routes/api/dischargeSummary.js.
 const REQUIRED_FIELDS = [
@@ -41,6 +86,13 @@ const REQUIRED_FIELDS = [
   { key: "reasonForDischarge", label: "Reason for Discharge" },
   { key: "preparedBy", label: "Prepared By" },
 ];
+
+// Header fields filled from the selected child's Face Sheet.
+const PREFILL_FROM_CLIENT = {
+  childDob: "childMeta_dob",
+  personId: "childMeta_cpsNumber",
+  careCoordinatorAndCpsWorker: "childMeta_caseWorker",
+};
 
 // Every form field the route accepts (besides homeId/createDate/status).
 const FORM_FIELDS = [
@@ -80,6 +132,13 @@ class DischargeSummary extends Component {
     // Bumped whenever the form is cleared for a new entry, so a late
     // autosave response can't attach the old record to the blank form.
     this.formGeneration = 0;
+    // True while a child is being selected (which may look up and load
+    // their draft) - autosave waits, so it can't save the form for the
+    // previous child mid-switch and leave that record orphaned.
+    this.selectingClient = false;
+    // True while autosave is paused because the server said the child
+    // already has a draft - picking a (different) child resumes it.
+    this.autoSavePausedForDraft = false;
     this.state = {
       ...this.blankFields(),
       createdBy: this.props.valuesSet === true ? "" : this.props.userObj.email,
@@ -89,6 +148,8 @@ class DischargeSummary extends Component {
           : this.props.userObj.firstName + " " + this.props.userObj.lastName,
       homeId: this.props.valuesSet === true ? "" : this.props.userObj.homeId,
       formHasError: false,
+      // An informational note shown with a successful submit (see submit).
+      formNotice: "",
       formSubmitted: false,
       formErrorMessage: "",
       loadingClients: true,
@@ -144,6 +205,7 @@ class DischargeSummary extends Component {
       // discharged.
       formHasError: false,
       formErrorMessage: "",
+      formNotice: "",
     });
   };
 
@@ -153,6 +215,34 @@ class DischargeSummary extends Component {
       formErrorMessage: "",
     });
   };
+
+  // Date fields holding an out-of-range or malformed value, as messages.
+  dateProblems = () =>
+    Object.keys(DATE_LIMITS)
+      .map((key) => this.dateProblemFor(key))
+      .filter(Boolean);
+
+  dateProblemFor = (key) => {
+    const value = this.state[key];
+    if (!value || !DATE_LIMITS[key]) return null;
+    return !DATE_RE.test(value) || value < EARLIEST_DATE || value > DATE_LIMITS[key].max()
+      ? DATE_LIMITS[key].message
+      : null;
+  };
+
+  // The server refused because the child already has a draft: stop
+  // autosaving (it would only be refused again) until the child changes.
+  pauseAutoSaveForDraft = () => {
+    clearInterval(this.autoSaveInterval);
+    this.autoSavePausedForDraft = true;
+  };
+
+  isDraftExistsError = (e) =>
+    Boolean(e && e.response && e.response.data && e.response.data.code === DRAFT_EXISTS);
+
+  // Whether anything has been typed for the current child (beyond what is
+  // filled in automatically).
+  hasTypedContent = () => TYPED_FIELDS.some((key) => String(this.state[key] || "").trim());
 
   showError = (message) => {
     window.scrollTo(0, 0);
@@ -188,7 +278,7 @@ class DischargeSummary extends Component {
   // Server responses carry the saved record plus clientDischarged; keep
   // only the record in state.
   recordFromResponse = (data) => {
-    const { clientDischarged, ...record } = data;
+    const { clientDischarged, clientAlreadyInactive, ...record } = data;
     return record;
   };
 
@@ -198,7 +288,10 @@ class DischargeSummary extends Component {
   };
 
   runAutoSave = async (generation) => {
-    if (!this.state.clientId) return;
+    if (!this.state.clientId || this.selectingClient) return;
+    // Out-of-range dates would be refused on every tick; the field shows
+    // why (see renderTextInput) - wait until it's corrected.
+    if (this.dateProblems().length) return;
     try {
       if (this.autoSaveCreated) {
         // The create is still in flight - nothing to update yet.
@@ -223,6 +316,7 @@ class DischargeSummary extends Component {
       // longer edit it (403): stop autosaving rather than repeat the error.
       const httpStatus = e.response && e.response.status;
       if (httpStatus === 409 || httpStatus === 403) clearInterval(this.autoSaveInterval);
+      if (this.isDraftExistsError(e)) this.pauseAutoSaveForDraft();
       console.log(e);
       if (!this.state._id) this.autoSaveCreated = false;
       const serverMessage = e.response && e.response.data && e.response.data.error;
@@ -264,7 +358,16 @@ class DischargeSummary extends Component {
         this.setState({ ...this.recordFromResponse(data), loadingClients: false });
       }
       window.scrollTo(0, 0);
-      if (data.clientDischarged === false) {
+      if (data.clientAlreadyInactive) {
+        // Someone else made the child Inactive at the same moment - they
+        // are discharged, just not with this summary's date.
+        this.toggleSuccessAlert();
+        this.setState({
+          formNotice:
+            `${childName || "The child"} had already been moved to Inactive by someone else, so ` +
+            "their discharge date on the Face Sheet was left as it was. Check that it matches this summary.",
+        });
+      } else if (data.clientDischarged === false) {
         // The summary saved, but the child's record wasn't updated.
         this.showError(
           `The Discharge Summary was submitted, but ${childName || "the child"} could not be moved to Inactive. Please contact an administrator.`
@@ -286,7 +389,9 @@ class DischargeSummary extends Component {
       const serverMessage = e.response && e.response.data && e.response.data.error;
       this.showError(serverMessage || `Error submitting ${FORM_TITLE}`);
       const httpStatus = e.response && e.response.status;
-      if (!this.props.valuesSet && httpStatus !== 409 && httpStatus !== 403) {
+      if (this.isDraftExistsError(e)) {
+        this.pauseAutoSaveForDraft();
+      } else if (!this.props.valuesSet && httpStatus !== 409 && httpStatus !== 403) {
         this.startAutoSave();
       }
     }
@@ -310,6 +415,11 @@ class DischargeSummary extends Component {
   };
 
   runValidateForm = async (save) => {
+    const badDates = this.dateProblems();
+    if (badDates.length) {
+      this.showError(badDates.join(" "));
+      return;
+    }
     if (!save) {
       const missing = REQUIRED_FIELDS.filter(
         ({ key }) => !String(this.state[key] || "").trim()
@@ -334,12 +444,19 @@ class DischargeSummary extends Component {
       }
       // Only a new submission discharges the child - confirm that first.
       if (this.state.status !== "COMPLETED") {
-        const confirmed = window.confirm(
-          `Submitting this Discharge Summary will discharge ${
-            this.state.childMeta_name || "this child"
-          } and move them to Inactive. Continue?`
-        );
-        if (!confirmed) return;
+        const name = this.state.childMeta_name || "this child";
+        const effective = this.state.effectiveDischargeDate;
+        // Submitting takes effect now, whatever the effective date says -
+        // make that plain when the date is still ahead.
+        const message =
+          effective && effective > localToday()
+            ? `The Effective Discharge Date (${effective}) is in the future, but submitting ` +
+              `moves ${name} to Inactive now - they will no longer appear on other forms ` +
+              `(daily notes, medication, incidents).\n\nIf ${name} is still in placement, ` +
+              `choose Cancel, use Finish Later, and submit on the discharge date.\n\n` +
+              `Submit and discharge ${name} now?`
+            : `Submitting this Discharge Summary will discharge ${name} and move them to Inactive. Continue?`;
+        if (!window.confirm(message)) return;
       }
     }
     this.setState({ loadingClients: true });
@@ -397,7 +514,44 @@ class DischargeSummary extends Component {
   // Opened from the Discharge button: start on that child.
   applyPrefillClient = async (clients) => {
     const client = clients.find((c) => c._id === this.props.prefillClientId);
-    if (client) await this.resumeOrStart(client);
+    if (!client) {
+      // Not among this home's active clients - most likely discharged
+      // already, or the client list didn't load. Say so rather than leave
+      // a blank form where staff might pick the wrong child.
+      this.showError(
+        "The child you chose to discharge couldn't be found among this home's active clients. " +
+          "They may already be discharged - check Manage Clients before selecting a child here."
+      );
+      return;
+    }
+    await this.resumeOrStart(client);
+  };
+
+  // Puts a saved draft into the form, replacing what's there.
+  loadDraft = (draft) => {
+    const fields = {};
+    FORM_FIELDS.forEach((field) => {
+      if (draft[field] !== undefined && draft[field] !== null) fields[field] = draft[field];
+    });
+    // Autosave/submit now update this draft instead of creating another.
+    this.autoSaveCreated = true;
+    this.setState({
+      ...fields,
+      _id: draft._id,
+      createDate: draft.createDate,
+      lastEditDate: draft.lastEditDate,
+      status: draft.status,
+      childSelected: true,
+      resumedDraft: true,
+    });
+  };
+
+  // This child's IN PROGRESS summary, or null. Throws if the lookup fails.
+  findDraft = async (clientId) => {
+    const { data: drafts } = await Axios.get(`${API_ROUTE}/${this.props.userObj.homeId}`, {
+      params: { clientId, status: "IN PROGRESS" },
+    });
+    return Array.isArray(drafts) && drafts.length ? drafts[0] : null;
   };
 
   // Resume this child's existing draft if there is one, otherwise start a
@@ -405,27 +559,9 @@ class DischargeSummary extends Component {
   // continue a Finish Later draft instead of starting a second summary.
   resumeOrStart = async (client) => {
     try {
-      const { data: drafts } = await Axios.get(
-        `${API_ROUTE}/${this.props.userObj.homeId}`,
-        { params: { clientId: client._id, status: "IN PROGRESS" } }
-      );
-      if (Array.isArray(drafts) && drafts.length) {
-        const draft = drafts[0];
-        const fields = {};
-        FORM_FIELDS.forEach((field) => {
-          if (draft[field] !== undefined && draft[field] !== null) fields[field] = draft[field];
-        });
-        // Autosave/submit now update this draft instead of creating another.
-        this.autoSaveCreated = true;
-        this.setState({
-          ...fields,
-          _id: draft._id,
-          createDate: draft.createDate,
-          lastEditDate: draft.lastEditDate,
-          status: draft.status,
-          childSelected: true,
-          resumedDraft: true,
-        });
+      const draft = await this.findDraft(client._id);
+      if (draft) {
+        this.loadDraft(draft);
         return;
       }
     } catch (e) {
@@ -445,18 +581,28 @@ class DischargeSummary extends Component {
     }
   }
 
-  // Selecting a child fills the header from their Face Sheet - only into
-  // blank fields, so it never overwrites something already typed.
+  // Selecting a child fills the header from their Face Sheet: blank fields
+  // are filled, and when switching from another child, any field still
+  // holding that child's Face Sheet value is replaced - so a switch never
+  // leaves the previous child's DOB / Person ID / caseworker behind. A
+  // value someone typed (matching neither) is left alone.
   applyClient = (client) => {
-    const fromClient = {
-      childDob: client.childMeta_dob,
-      personId: client.childMeta_cpsNumber,
-      careCoordinatorAndCpsWorker: client.childMeta_caseWorker,
-    };
+    const switching = Boolean(this.state.clientId && this.state.clientId !== client._id);
+    const previous = switching
+      ? this.state.clients.find((c) => c._id === this.state.clientId)
+      : null;
     const prefill = {};
-    Object.keys(fromClient).forEach((key) => {
-      if (fromClient[key] && !String(this.state[key] || "").trim()) {
-        prefill[key] = String(fromClient[key]);
+    Object.keys(PREFILL_FROM_CLIENT).forEach((key) => {
+      const source = PREFILL_FROM_CLIENT[key];
+      const next = client[source] ? String(client[source]) : "";
+      const current = String(this.state[key] || "").trim();
+      const previousValue = previous && previous[source] ? String(previous[source]).trim() : "";
+      if (!current) {
+        if (next) prefill[key] = next;
+      } else if (switching && (!previous || current === previousValue)) {
+        // !previous: the old child's record isn't loaded to compare
+        // against, so treat the value as theirs rather than risk keeping it.
+        prefill[key] = next;
       }
     });
     this.setState({
@@ -469,15 +615,75 @@ class DischargeSummary extends Component {
 
   handleClientSelect = async (event) => {
     const client = this.state.clients.find((c) => c._id === event.target.value);
-    if (!client) return;
-    // Nothing saved on this form yet: pick up the child's draft if they
-    // have one. (Once this form has its own record, switching child just
-    // moves that record to the new child, as on the other forms.)
-    if (!this.state._id && !this.autoSaveCreated) {
-      await this.resumeOrStart(client);
-    } else {
+    if (!client || client._id === this.state.clientId || this.selectingClient) return;
+    this.selectingClient = true;
+    try {
+      // Let a running autosave finish first, so whether this form already
+      // has a record (and which) is settled before deciding what to do.
+      if (this.autoSaveInFlight) await this.autoSaveInFlight;
+      if (!this.state._id && !this.autoSaveCreated) {
+        // Nothing saved on this form yet: pick up the child's draft if they
+        // have one - but if something was already typed here (for the
+        // previous child, before autosave ran), ask before replacing it.
+        if (this.state.clientId && this.hasTypedContent()) {
+          let draft = null;
+          try {
+            draft = await this.findDraft(client._id);
+          } catch (e) {
+            console.log(e); // the server still checks on the next save
+          }
+          if (draft) {
+            const open = window.confirm(
+              `${client.childMeta_name} already has a draft Discharge Summary. Open it?\n\n` +
+                `What you've entered on this form so far will be discarded. Choose Cancel to stay ` +
+                `on ${this.state.childMeta_name}.`
+            );
+            if (open) {
+              this.loadDraft(draft);
+              this.resumeAutoSaveAfterPause();
+            }
+            return;
+          }
+          // No draft: what was typed moves to the new child.
+          this.applyClient(client);
+          this.resumeAutoSaveAfterPause();
+          return;
+        }
+        await this.resumeOrStart(client);
+        this.resumeAutoSaveAfterPause();
+        return;
+      }
+      // This form has its own record, which would move to the new child -
+      // unless they already have a draft, which would leave them with two
+      // (the server refuses that too).
+      let otherDraft = null;
+      try {
+        const draft = await this.findDraft(client._id);
+        if (draft && draft._id !== this.state._id) otherDraft = draft;
+      } catch (e) {
+        console.log(e); // the server still checks on the next save
+      }
+      if (otherDraft) {
+        this.showError(
+          `${client.childMeta_name} already has a draft Discharge Summary. This form is saved as a ` +
+            `draft for ${this.state.childMeta_name}. To continue ${client.childMeta_name}'s, open the ` +
+            `Discharge Summary form again and select them, or use Discharge on Manage Clients.`
+        );
+        return;
+      }
       this.applyClient(client);
+      this.resumeAutoSaveAfterPause();
+    } finally {
+      this.selectingClient = false;
     }
+  };
+
+  // Autosave was paused because the previous child already had a draft
+  // (see pauseAutoSaveForDraft); a different child has now been chosen.
+  resumeAutoSaveAfterPause = () => {
+    if (!this.autoSavePausedForDraft || this.props.valuesSet) return;
+    this.autoSavePausedForDraft = false;
+    this.startAutoSave();
   };
 
   // Approved records are read-only (the route rejects non-admin edits to
@@ -502,22 +708,31 @@ class DischargeSummary extends Component {
     return !this.props.valuesSet && !this.state.childSelected;
   };
 
-  renderTextInput = (id, label, { type = "text", placeholder, md = 4 } = {}) => (
-    <Col md={md} className="print-column">
-      <div className="form-group logInInputField">
-        <label className="control-label">{label}</label>{" "}
-        <input
-          id={id}
-          onChange={this.handleFieldInput}
-          value={this.state[id] || ""}
-          className="form-control"
-          type={type}
-          placeholder={placeholder}
-          disabled={this.isDisabled()}
-        />
-      </div>
-    </Col>
-  );
+  renderTextInput = (id, label, { type = "text", placeholder, md = 4 } = {}) => {
+    const limits = type === "date" ? DATE_LIMITS[id] : null;
+    const problem = limits ? this.dateProblemFor(id) : null;
+    return (
+      <Col md={md} className="print-column">
+        <div className="form-group logInInputField">
+          <label className="control-label">{label}</label>{" "}
+          <input
+            id={id}
+            onChange={this.handleFieldInput}
+            value={this.state[id] || ""}
+            className={`form-control${problem ? " is-invalid" : ""}`}
+            type={type}
+            placeholder={placeholder}
+            min={limits ? EARLIEST_DATE : undefined}
+            max={limits ? limits.max() : undefined}
+            disabled={this.isDisabled()}
+          />
+          {/* Shown here rather than as an autosave error, which would
+              repeat every few seconds; autosave waits until it's fixed. */}
+          {problem && <small className="text-danger hide-on-print">{problem}</small>}
+        </div>
+      </Col>
+    );
+  };
 
   renderTextArea = (id, label, placeholder, minRows = 3) => (
     <Row>
@@ -729,14 +944,25 @@ class DischargeSummary extends Component {
       <React.Fragment>
         {this.state.formSubmitted &&
           (this.props.valuesSet ? <FormSavedAlert /> : <FormSuccessAlert />)}
-        <FormAlert
-          doShow={this.state.formHasError}
-          toggleErrorAlert={this.toggleErrorAlert}
-          type="danger"
-          heading="Error Submitting form"
-        >
-          <p>{this.state.formErrorMessage}</p>
-        </FormAlert>
+        {this.state.formNotice && !this.state.formHasError ? (
+          <FormAlert
+            doShow
+            toggleErrorAlert={() => this.setState({ formNotice: "" })}
+            type="warning"
+            heading="Please note"
+          >
+            <p>{this.state.formNotice}</p>
+          </FormAlert>
+        ) : (
+          <FormAlert
+            doShow={this.state.formHasError}
+            toggleErrorAlert={this.toggleErrorAlert}
+            type="danger"
+            heading="Error Submitting form"
+          >
+            <p>{this.state.formErrorMessage}</p>
+          </FormAlert>
+        )}
       </React.Fragment>
     ) : (
       <React.Fragment />
