@@ -135,8 +135,15 @@ class DischargeSummary extends Component {
 
   toggleSuccessAlert = () => {
     this.setState({
-      formSubmitted: !this.state.formSubmitted,
+      // Always show it - toggling would hide the popup on a second save in
+      // a row (Finish Later, then Submit).
+      formSubmitted: true,
       loadingClients: false,
+      // Drop an earlier error (e.g. a failed validation) so it doesn't sit
+      // beside "Form Submitted" and leave it unclear whether the child was
+      // discharged.
+      formHasError: false,
+      formErrorMessage: "",
     });
   };
 
@@ -387,11 +394,16 @@ class DischargeSummary extends Component {
     }
   };
 
-  // Opened from the Discharge button: resume this child's existing draft if
-  // there is one, otherwise start a new summary for them.
+  // Opened from the Discharge button: start on that child.
   applyPrefillClient = async (clients) => {
     const client = clients.find((c) => c._id === this.props.prefillClientId);
-    if (!client) return;
+    if (client) await this.resumeOrStart(client);
+  };
+
+  // Resume this child's existing draft if there is one, otherwise start a
+  // new summary for them - so the Discharge button and the forms menu both
+  // continue a Finish Later draft instead of starting a second summary.
+  resumeOrStart = async (client) => {
     try {
       const { data: drafts } = await Axios.get(
         `${API_ROUTE}/${this.props.userObj.homeId}`,
@@ -455,9 +467,17 @@ class DischargeSummary extends Component {
     });
   };
 
-  handleClientSelect = (event) => {
+  handleClientSelect = async (event) => {
     const client = this.state.clients.find((c) => c._id === event.target.value);
-    if (client) this.applyClient(client);
+    if (!client) return;
+    // Nothing saved on this form yet: pick up the child's draft if they
+    // have one. (Once this form has its own record, switching child just
+    // moves that record to the new child, as on the other forms.)
+    if (!this.state._id && !this.autoSaveCreated) {
+      await this.resumeOrStart(client);
+    } else {
+      this.applyClient(client);
+    }
   };
 
   // Approved records are read-only (the route rejects non-admin edits to
