@@ -27,6 +27,7 @@ import ClothingInventory from './components/Forms/ClothingInventory';
 import RoomCheck from './components/Forms/RoomCheck';
 import SearchLog from './components/Forms/SearchLog';
 import ClientRefusal from './components/Forms/ClientRefusal';
+import DischargeSummary from './components/Forms/DischargeSummary';
 import MedicationDestruction from './components/Forms/MedicationDestruction';
 import CssrsScreening from './components/Forms/CssrsScreening';
 import AdmissionAssessment from './components/Forms/AdmissionAssessment';
@@ -72,6 +73,8 @@ class App extends Component {
     sirPrefillClientId: '',
     sirPrefillDraft: null,
     sirPrefillShift: '',
+    // Child to open the Discharge Summary for (see openDischargeSummary).
+    dischargePrefillClientId: '',
     discussionMessages: [],
     allUsers: [],
     showLearnMore: false,
@@ -420,6 +423,7 @@ class App extends Component {
     delete cookieToSet.showIncompleteDailyProgressTwo;
     delete cookieToSet.reportsInitialForm;
     delete cookieToSet.reportsKey;
+    delete cookieToSet.dischargePrefillClientId;
 
     delete cookieToSet.userObj.signature; // messes up cookie storage
     const current = new Date();
@@ -485,7 +489,7 @@ class App extends Component {
   toggleDisplay = (display) => {
     window.scrollTo(0, 0);
     if (display === 'Direct Message') this.callGetAllUsers();
-    this.setState({ doDisplay: display, sirPrefillClientId: '', sirPrefillDraft: null, sirPrefillShift: '', reportsInitialForm: '' });
+    this.setState({ doDisplay: display, sirPrefillClientId: '', sirPrefillDraft: null, sirPrefillShift: '', reportsInitialForm: '', dischargePrefillClientId: '' });
   };
 
   // draft (optional): an existing, not-yet-completed report to reopen instead of starting a new one
@@ -497,6 +501,16 @@ class App extends Component {
       sirPrefillClientId: clientId || '',
       sirPrefillDraft: draft || null,
       sirPrefillShift: shift || '',
+    });
+  };
+
+  // From the Discharge button on the Manage Clients page: open the
+  // Discharge Summary for that child (resuming their draft if they have one).
+  openDischargeSummary = (clientId) => {
+    window.scrollTo(0, 0);
+    this.setState({
+      doDisplay: 'DischargeSummary',
+      dischargePrefillClientId: clientId || '',
     });
   };
 
@@ -664,6 +678,7 @@ class App extends Component {
                       showTrainings={this.state.showTrainings}
                       doToggleClientDisplay={this.doToggleClientDisplay}
                       doToggleTrainingDisplay={this.doToggleTrainingDisplay}
+                      openDischargeSummary={this.openDischargeSummary}
                       discussionMessagesLoading={
                         this.state.discussionMessagesLoading
                       }
@@ -900,6 +915,7 @@ function ToggleScreen({
   showTrainings,
   doToggleClientDisplay,
   doToggleTrainingDisplay,
+  openDischargeSummary,
   discussionMessagesLoading,
   removeMessage,
   setDMs,
@@ -1201,6 +1217,21 @@ function ToggleScreen({
     );
   }
 
+  if (name === 'DischargeSummary') {
+    return (
+      <div>
+        <DischargeSummary
+          // Remount when opened for a different child.
+          key={appState.dischargePrefillClientId || 'new'}
+          valuesSet={false}
+          userObj={appState.userObj}
+          id='dischargeSummary'
+          prefillClientId={appState.dischargePrefillClientId}
+        />
+      </div>
+    );
+  }
+
   if (name === 'MedicationDestruction') {
     return (
       <div>
@@ -1255,6 +1286,7 @@ function ToggleScreen({
           doToggleClientDisplay={doToggleClientDisplay}
           showClientForm={showClients}
           userObj={appState.userObj}
+          openDischargeSummary={openDischargeSummary}
         />
       </div>
     );
@@ -1471,6 +1503,21 @@ function DisplayExtra({
             Document a child refusing medication, care, meals, school, or
             another activity: what was refused, when, why, who documented it,
             and the follow-up action taken.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (name === 'DischargeSummary') {
+    return (
+      <div id='extraInfo'>
+        <div className='extraInfoNavDiv'>
+          <p className='extraInfoNavSubTitle'>
+            Summarize a child's discharge: the notice, the reasons, efforts to
+            stabilize the placement, the child's needs, recommendations, and
+            transition details. Submitting it discharges the child and moves
+            them to Inactive on the Clients page.
           </p>
         </div>
       </div>

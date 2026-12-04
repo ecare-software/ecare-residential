@@ -47,6 +47,7 @@ const searchLog = require("./routes/api/searchLog");
 const clientRefusal = require("./routes/api/clientRefusal");
 const medicationDestruction = require("./routes/api/medicationDestruction");
 const cssrsScreening = require("./routes/api/cssrsScreening");
+const dischargeSummary = require("./routes/api/dischargeSummary");
 
 
 //user express
@@ -152,6 +153,7 @@ app.use("/api/searchLog", searchLog);
 app.use("/api/clientRefusal", clientRefusal);
 app.use("/api/medicationDestruction", medicationDestruction);
 app.use("/api/cssrsScreening", cssrsScreening);
+app.use("/api/dischargeSummary", dischargeSummary);
 
 // catch 404 and forward to error handler
 app.use(function (req, res, next) {
