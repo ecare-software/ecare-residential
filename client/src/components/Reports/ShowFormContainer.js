@@ -26,6 +26,7 @@ import ClothingInventory from "../Forms/ClothingInventory";
 import RoomCheck from "../Forms/RoomCheck";
 import SearchLog from "../Forms/SearchLog";
 import ClientRefusal from "../Forms/ClientRefusal";
+import DischargeSummary from "../Forms/DischargeSummary";
 import MedicationDestruction from "../Forms/MedicationDestruction";
 import CssrsScreening from "../Forms/CssrsScreening";
 import "../../App.css";
@@ -767,6 +768,8 @@ const ShowFormContainer = ({ formData, userObj, isAdminRole, form }) => {
       droute = "medicationDestruction";
     } else if (name === "C-SSRS Screening") {
       droute = "cssrsScreening";
+    } else if (name === "Discharge Summary") {
+      droute = "dischargeSummary";
     }
 
     setRoute(droute);
@@ -981,6 +984,17 @@ const ShowFormContainer = ({ formData, userObj, isAdminRole, form }) => {
     if (name === "Search Log") {
       return (
         <SearchLog
+          valuesSet="true"
+          userObj={userObj}
+          formData={updatedFormData}
+          doUpdateFormDates={doUpdateFormDates}
+        />
+      );
+    }
+
+    if (name === "Discharge Summary") {
+      return (
+        <DischargeSummary
           valuesSet="true"
           userObj={userObj}
           formData={updatedFormData}

@@ -298,10 +298,33 @@ router.put(
     delete updatedLastEditDate.createdBy;
     delete updatedLastEditDate.createdByName;
     delete updatedLastEditDate.createDate;
-    Client.updateOne(
-      { _id: req.params.id, homeId: req.authUser.homeId },
-      updatedLastEditDate
-    )
+    const filter = { _id: req.params.id, homeId: req.authUser.homeId };
+    const toggle = isActiveOnlyToggle(req);
+    // A full Face Sheet save never changes Active/Inactive - only the
+    // Activate toggle and a submitted Discharge Summary do. The Face Sheet
+    // PUTs its whole state, so a stale `active` loaded before a discharge
+    // would otherwise silently reactivate the child.
+    if (!toggle) {
+      delete updatedLastEditDate.active;
+    }
+    // Reactivating an Inactive child (Activate on the Clients page) clears
+    // their old discharge date - an active child has no discharge date, and
+    // a later discharge (a Discharge Summary) sets a new one. The earlier
+    // date stays on that child's submitted Discharge Summary. Only when the
+    // record is actually inactive (active: false in the filter): a repeat or
+    // stale { active: true } on an active child must not wipe a planned
+    // discharge date entered on the Face Sheet.
+    const reactivate =
+      toggle && req.body.active === true
+        ? Client.updateOne(
+            { ...filter, active: false },
+            { ...updatedLastEditDate, childMeta_dischargeDate: "" }
+          )
+        : Promise.resolve({ n: 0 });
+    reactivate
+      .then((reactivated) =>
+        reactivated.n ? reactivated : Client.updateOne(filter, updatedLastEditDate)
+      )
       .then((data) => {
         if (!data.n) {
           return res

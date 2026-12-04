@@ -257,7 +257,8 @@ export class FormReports extends Component {
               "Search Log",
               "Client Refusal",
               "Medication Destruction",
-              "C-SSRS Screening"
+              "C-SSRS Screening",
+              "Discharge Summary"
             ],
           });
           this.setState({ formNamesReady: true });
@@ -271,7 +272,7 @@ export class FormReports extends Component {
   };
 
   // These routes (medication, clothingInventory, roomCheck, searchLog,
-  // clientRefusal, medicationDestruction, cssrsScreening) require a verified login
+  // clientRefusal, medicationDestruction, cssrsScreening, dischargeSummary) require a verified login
   // (unlike the older form routes' list GETs), so a failure here is
   // recoverable - fall back to no results rather than letting one rejected
   // request fail the whole Axios.all.
@@ -311,6 +312,7 @@ export class FormReports extends Component {
       this.getAuthedForms("clientRefusal", "Client Refusal", "none", fortyFiveDaysAgo, "none", "none", "false"),
       this.getAuthedForms("medicationDestruction", "Medication Destruction", "none", fortyFiveDaysAgo, "none", "none", "false"),
       this.getAuthedForms("cssrsScreening", "C-SSRS Screening", "none", fortyFiveDaysAgo, "none", "none", "false"),
+      this.getAuthedForms("dischargeSummary", "Discharge Summary", "none", fortyFiveDaysAgo, "none", "none", "false"),
       Axios.get(
         "/api/dailyProgressAndActivity/" +
         this.props.userObj.homeId +
@@ -512,6 +514,7 @@ export class FormReports extends Component {
       this.getAuthedForms("clientRefusal", "Client Refusal", "none", fortyFiveDaysAgo, "none", "none", "false"),
       this.getAuthedForms("medicationDestruction", "Medication Destruction", "none", fortyFiveDaysAgo, "none", "none", "false"),
       this.getAuthedForms("cssrsScreening", "C-SSRS Screening", "none", fortyFiveDaysAgo, "none", "none", "false"),
+      this.getAuthedForms("dischargeSummary", "Discharge Summary", "none", fortyFiveDaysAgo, "none", "none", "false"),
       Axios.get(
         "/api/incidentReport/" +
         this.props.userObj.homeId +
@@ -734,6 +737,19 @@ export class FormReports extends Component {
             this.getAuthedForms(
               "cssrsScreening",
               "C-SSRS Screening",
+              searchString,
+              submittedAfter,
+              submittedBefore,
+              submittedByA,
+              approved
+            )
+          );
+        }
+        if (formName === "Discharge Summary") {
+          formRequests.push(
+            this.getAuthedForms(
+              "dischargeSummary",
+              "Discharge Summary",
               searchString,
               submittedAfter,
               submittedBefore,
@@ -1107,6 +1123,15 @@ export class FormReports extends Component {
         this.getAuthedForms(
           "cssrsScreening",
           "C-SSRS Screening",
+          searchString,
+          submittedAfter,
+          submittedBefore,
+          submittedByA,
+          approved
+        ),
+        this.getAuthedForms(
+          "dischargeSummary",
+          "Discharge Summary",
           searchString,
           submittedAfter,
           submittedBefore,
