@@ -1093,3 +1093,14 @@ html {
   max-height: none;
   overflow: visible;
 }
+
+/* An alert that sits in the page flow instead of floating like the .alert
+   popups above (e.g. the Manage Clients and ICWA screening messages). */
+.alert.inline-notice {
+  position: static;
+  width: auto;
+  max-height: none;
+  margin: 0 0 1rem;
+  overflow: visible;
+  z-index: auto;
+}

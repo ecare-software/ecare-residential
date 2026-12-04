@@ -7,6 +7,19 @@ import "../../App.css";
 import Axios from "axios";
 import { canEditFaceSheet } from "../../utils/FaceSheetEditRoles";
 
+// Whole years from a "YYYY-MM-DD" date of birth to today, or "" if the date
+// is missing, unparseable or in the future. Age is always derived from DOB.
+const ageFromDob = (dob) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob || "");
+  if (!match) return "";
+  const [year, month, day] = match.slice(1).map(Number);
+  const today = new Date();
+  let age = today.getFullYear() - year;
+  const monthDiff = today.getMonth() + 1 - month;
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < day)) age -= 1;
+  return age >= 0 ? String(age) : "";
+};
+
 class FaceSheet extends Component {
   constructor(props) {
     super(props);
@@ -89,6 +102,9 @@ class FaceSheet extends Component {
       stateObj[level1Obj] = nestedProperty;
     } else {
       stateObj[event.target.id] = event.target.value;
+    }
+    if (event.target.id === "childMeta_dob") {
+      stateObj.childMeta_age = ageFromDob(event.target.value);
     }
     this.setState(stateObj);
   };
@@ -184,6 +200,12 @@ class FaceSheet extends Component {
       Axios.post("/api/client", currentState)
         .then((res) => {
           window.scrollTo(0, 0);
+          // Manage Clients moves straight on to the new child's ICWA
+          // screening, which replaces this form.
+          if (this.props.onCreated) {
+            this.props.onCreated(res.data);
+            return;
+          }
           this.toggleSuccessAlert();
           setTimeout(this.toggleSuccessAlert, 3000);
           this.resetForm();
@@ -246,7 +268,13 @@ class FaceSheet extends Component {
   setValues = () => {
     // The discharge date as loaded - see submit(): it's only sent if edited.
     this.loadedDischargeDate = this.props.formData.childMeta_dischargeDate || "";
-    this.setState({ ...this.state, ...this.props.formData });
+    const formData = this.props.formData;
+    // Recompute rather than trust the stored age, which goes stale on each
+    // birthday. Records with no DOB keep whatever age was entered before.
+    const age = formData.childMeta_dob
+      ? ageFromDob(formData.childMeta_dob)
+      : formData.childMeta_age;
+    this.setState({ ...this.state, ...formData, childMeta_age: age });
   };
 
   componentDidMount() {
@@ -430,11 +458,12 @@ class FaceSheet extends Component {
               {" "}
               <label className="control-label">Age</label>{" "}
               <input
-                onChange={this.handleFieldInput}
                 id="childMeta_age"
                 value={this.state.childMeta_age}
                 className="form-control"
                 type="number"
+                readOnly
+                title="Calculated from Date of Birth"
               />{" "}
             </div>
             <div className="form-group logInInputField">
@@ -493,7 +522,7 @@ class FaceSheet extends Component {
             </div>
             <div className="form-group logInInputField">
               {" "}
-              <label className="control-label">Type of Stay</label>{" "}
+              <label className="control-label">Type of Placement</label>{" "}
               <Form.Control
                 as="select"
                 onChange={this.handleFieldInput}
@@ -973,11 +1002,12 @@ class FaceSheet extends Component {
               {" "}
               <label className="control-label">Age</label>{" "}
               <input
-                onChange={this.handleFieldInput}
                 id="childMeta_age"
                 value={this.state.childMeta_age}
                 className="form-control"
                 type="number"
+                readOnly
+                title="Calculated from Date of Birth"
               />{" "}
             </div>
             <div className="form-group logInInputField">
@@ -1036,7 +1066,7 @@ class FaceSheet extends Component {
             </div>
             <div className="form-group logInInputField">
               {" "}
-              <label className="control-label">Type of Stay</label>{" "}
+              <label className="control-label">Type of Placement</label>{" "}
               <Form.Control
                 as="select"
                 onChange={this.handleFieldInput}

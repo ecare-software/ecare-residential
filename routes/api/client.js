@@ -6,9 +6,8 @@ const Client = require("../../models/Client");
 const User = require("../../models/User");
 const { verifyAuthToken } = require("../../utils/authToken");
 
-// Job titles allowed to create/edit a Face Sheet (mirrors
-// client/src/utils/FaceSheetEditRoles.js on the frontend).
-const FACESHEET_EDIT_ROLES = ["Administrator", "Case/Manager", "Owner/CEO"];
+const IcwaScreening = require("../../models/IcwaScreening");
+const { FACESHEET_EDIT_ROLES } = require("../../utils/faceSheetEditRoles");
 
 // Face Sheet fields that must be non-empty, and the "none known" checkbox
 // pairs where either the checkbox or the free-text field must be filled in.
@@ -370,12 +369,17 @@ router.delete("/:homeId/:id/", async (req, res) => {
   // Scope by the verified user's own homeId, not the client-supplied URL
   // param, so a record belonging to a different home can never be deleted.
   Client.deleteOne({ _id: req.params.id, homeId: user.homeId })
-    .then((data) => {
+    .then(async (data) => {
       if (!data.deletedCount) {
         return res
           .status(404)
           .json({ success: false, message: "Client not found" });
       }
+      // The ICWA screening belongs to the Face Sheet - don't leave it behind.
+      await IcwaScreening.deleteOne({
+        homeId: user.homeId,
+        clientId: String(req.params.id),
+      });
       res.json(data);
     })
     .catch((e) => {
