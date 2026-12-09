@@ -59,6 +59,63 @@ const hideStyle = {
 
 const cookies = new Cookies();
 
+// The authToken cookie expires after 12 hours, but the userObj/loggedIn
+// cookies last a year, and the only renewal was componentDidMount on reload.
+// A tab left open past 12h therefore looked logged in while every protected
+// call returned 401. On a 401, re-run the same login a reload would, then
+// retry the original request once.
+const AUTH_ROUTES_NO_RETRY = ['/api/users/login', '/api/users/logout'];
+let authRenewalPromise = null;
+
+const renewAuthToken = () => {
+  if (!authRenewalPromise) {
+    authRenewalPromise = (async () => {
+      const userObj = cookies.get('userObj');
+      if (!userObj || !userObj.email || !userObj.password) {
+        throw new Error('No stored credentials to renew session');
+      }
+      const { data } = await Axios({
+        method: 'post',
+        url: '/api/users/login',
+        data: { email: userObj.email, password: userObj.password },
+      });
+      // The login route answers 200 with null when credentials no longer match.
+      if (!data) {
+        throw new Error('Session renewal rejected');
+      }
+      return data;
+    })().finally(() => {
+      authRenewalPromise = null;
+    });
+  }
+  return authRenewalPromise;
+};
+
+Axios.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const config = error && error.config;
+    const status = error && error.response && error.response.status;
+    const url = (config && config.url) || '';
+    if (
+      status !== 401 ||
+      !config ||
+      config._authRetried ||
+      AUTH_ROUTES_NO_RETRY.some((route) => url.includes(route))
+    ) {
+      return Promise.reject(error);
+    }
+    config._authRetried = true;
+    try {
+      await renewAuthToken();
+    } catch (renewError) {
+      console.error('Session renewal failed', renewError);
+      return Promise.reject(error);
+    }
+    return Axios(config);
+  }
+);
+
 class App extends Component {
   state = {
     loggedIn: false,
