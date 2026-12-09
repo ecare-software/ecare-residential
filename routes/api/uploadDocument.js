@@ -103,29 +103,6 @@ router.get("/:homeId", (req, res) => {
     .catch((err) => res.status(404).json({ success: false }));
 });
 
-router.get("/:homeId/:id", (req, res) => {
-  gfs.files.findOne({ _id: req.params.id }, (err, file) => {
-    cosm;
-    if (!file || file.length === 0) {
-      return res.status(401).json({
-        err: "No files exist",
-      });
-    }
-    return res.json(file);
-  });
-});
-
-router.get("/", (req, res) => {
-  gfs.files.find().toArray((err, files) => {
-    if (!files || files.length === 0) {
-      return res.status(401).json({
-        err: "No files exist",
-      });
-    }
-    return res.json(files);
-  });
-});
-
 router.put("/:homeId/:formId/", (req, res) => {
   Image.updateOne({ _id: req.params.formId }, req.body)
     .then((data) => {

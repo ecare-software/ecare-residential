@@ -211,7 +211,7 @@ const DailyProgressTwo = ({ valuesSet, formData: propFormData, userObj: propUser
         console.error("Error loading clients", error);
         const status = error?.response?.status;
         if (status === 401) {
-          alert("Your session has expired. Please log out and log back in to load clients.");
+          alert("Your session has expired. Please log in again to load clients.");
         } else if (status === 403) {
           alert("You don't have permission to view clients for this home.");
         } else {
