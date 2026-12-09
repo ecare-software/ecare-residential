@@ -59,8 +59,79 @@ const hideStyle = {
 
 const cookies = new Cookies();
 
+// The authToken cookie expires after 12 hours, but the userObj/loggedIn
+// cookies last a year, and the only renewal is componentDidMount on reload.
+// A tab left open past 12h therefore looked logged in while every protected
+// call returned 401.
+//
+// On a "not authenticated" 401 we ask the person at the screen for their
+// password (App's session-expired modal) and retry the request once. We do
+// NOT silently replay the password stored in the userObj cookie: that would
+// make the 12h expiry meaningless, and the cookie is shared across tabs, so
+// it may belong to a different user than the one this tab is showing.
+// The modal keeps the current view mounted, so unsaved form input survives.
+const AUTH_ROUTES_NO_RETRY = ['/api/users/login', '/api/users/logout'];
+
+// Only these bodies mean "your auth cookie is missing/expired". Other 401s
+// (none today, but any future misuse of the status) pass straight through.
+// - routes/api/client.js:            { message: "Not authenticated" }
+// - utils/requireUserSignature.js:   { error: "Not authenticated." }
+const isNotAuthenticatedResponse = (response) => {
+  if (!response || response.status !== 401) return false;
+  const body = response.data || {};
+  const text = body.error || body.message;
+  return typeof text === 'string' && /^not authenticated\.?$/i.test(text.trim());
+};
+
+// Set by the mounted App: returns a promise that resolves once the user has
+// re-entered their password, or rejects if they choose to log out instead.
+let requestReauthentication = null;
+let reauthPromise = null;
+
+const waitForReauthentication = () => {
+  if (!requestReauthentication) {
+    return Promise.reject(new Error('Not logged in'));
+  }
+  if (!reauthPromise) {
+    reauthPromise = requestReauthentication().finally(() => {
+      reauthPromise = null;
+    });
+  }
+  return reauthPromise;
+};
+
+Axios.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const config = error && error.config;
+    const url = (config && config.url) || '';
+    if (
+      !config ||
+      config._authRetried ||
+      !isNotAuthenticatedResponse(error.response) ||
+      AUTH_ROUTES_NO_RETRY.some((route) => url.includes(route))
+    ) {
+      return Promise.reject(error);
+    }
+    config._authRetried = true;
+    try {
+      await waitForReauthentication();
+    } catch (reauthError) {
+      return Promise.reject(error);
+    }
+    return Axios(config);
+  }
+);
+
 class App extends Component {
+  reauthPasswordRef = React.createRef();
+  // { resolve, reject } for the in-flight session-expired prompt, if any.
+  reauthResolvers = null;
+
   state = {
+    sessionExpired: false,
+    reauthError: '',
+    reauthSubmitting: false,
     loggedIn: false,
     userObj: {},
     messagesInitLoad: false,
@@ -205,7 +276,84 @@ class App extends Component {
     });
   };
 
+  // Called by the axios interceptor (top of file) on a "not authenticated"
+  // 401. Opens the session-expired prompt; resolves when this tab's user
+  // signs back in, rejects if they log out instead.
+  promptForReauthentication = () => {
+    if (!this.state.loggedIn || !this.state.userObj?.email) {
+      return Promise.reject(new Error('Not logged in'));
+    }
+    return new Promise((resolve, reject) => {
+      this.reauthResolvers = { resolve, reject };
+      this.setState({
+        sessionExpired: true,
+        reauthError: '',
+        reauthSubmitting: false,
+      });
+    });
+  };
+
+  settleReauthentication = (succeeded) => {
+    const resolvers = this.reauthResolvers;
+    this.reauthResolvers = null;
+    if (this.reauthPasswordRef.current) this.reauthPasswordRef.current.value = '';
+    if (resolvers) {
+      if (succeeded) resolvers.resolve();
+      else resolvers.reject(new Error('Re-authentication cancelled'));
+    }
+  };
+
+  submitReauthentication = async (event) => {
+    event.preventDefault();
+    const password = this.reauthPasswordRef.current?.value || '';
+    if (!password) {
+      this.setState({ reauthError: 'Please enter your password.' });
+      return;
+    }
+    // Always the user this tab is showing - never whoever is in the shared
+    // userObj cookie, which another tab may have overwritten.
+    const expectedEmail = (this.state.userObj?.email || '').toLowerCase();
+    this.setState({ reauthSubmitting: true, reauthError: '' });
+    try {
+      const { data: user } = await Axios.post('/api/users/login', {
+        email: expectedEmail,
+        password,
+      });
+      // The login route answers 200 with null when credentials don't match.
+      if (!user || (user.email || '').toLowerCase() !== expectedEmail) {
+        this.setState({
+          reauthSubmitting: false,
+          reauthError: 'That password is incorrect. Please try again.',
+        });
+        return;
+      }
+      // Keep state and the userObj cookie in step with what the server
+      // returned (role or home may have changed since this tab loaded).
+      await this.updateUserData(user);
+      this.setState({ sessionExpired: false, reauthSubmitting: false });
+      this.settleReauthentication(true);
+    } catch (e) {
+      console.error('Re-authentication failed', e);
+      this.setState({
+        reauthSubmitting: false,
+        reauthError: 'Could not sign in right now. Please try again.',
+      });
+    }
+  };
+
+  cancelReauthentication = () => {
+    this.logOut();
+  };
+
+  componentWillUnmount = () => {
+    if (requestReauthentication === this.promptForReauthentication) {
+      requestReauthentication = null;
+    }
+    this.settleReauthentication(false);
+  };
+
   componentDidMount = async () => {
+    requestReauthentication = this.promptForReauthentication;
     let userObj = cookies.get('userObj');
     let loggedIn = cookies.get('loggedIn');
     if (userObj && loggedIn) {
@@ -345,8 +493,13 @@ class App extends Component {
   };
 
   logOut = () => {
+    // Fail any requests still waiting on the session-expired prompt.
+    this.settleReauthentication(false);
     this.setState({
       ...this.state,
+      sessionExpired: false,
+      reauthError: '',
+      reauthSubmitting: false,
       loggedIn: false,
       userObj: {},
       doDisplay: 'Dashboard',
@@ -424,6 +577,9 @@ class App extends Component {
     delete cookieToSet.reportsInitialForm;
     delete cookieToSet.reportsKey;
     delete cookieToSet.dischargePrefillClientId;
+    delete cookieToSet.sessionExpired;
+    delete cookieToSet.reauthError;
+    delete cookieToSet.reauthSubmitting;
 
     delete cookieToSet.userObj.signature; // messes up cookie storage
     const current = new Date();
@@ -724,6 +880,61 @@ class App extends Component {
                 <i className='fa fa-arrow-up'></i>
               </button>
             </div>
+            <Modal
+              show={this.state.sessionExpired}
+              onHide={() => {}}
+              backdrop='static'
+              keyboard={false}
+              centered
+            >
+              <form onSubmit={this.submitReauthentication}>
+                <Modal.Header>
+                  <Modal.Title>Your session has expired</Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                  <p>
+                    For security, please enter your password to continue as{' '}
+                    <strong>
+                      {this.state.userObj.firstName} {this.state.userObj.lastName}
+                    </strong>{' '}
+                    ({this.state.userObj.email}). Anything you've entered on
+                    this page will be kept.
+                  </p>
+                  <label htmlFor='reauthPassword'>Password</label>
+                  <input
+                    id='reauthPassword'
+                    type='password'
+                    className='form-control'
+                    autoComplete='current-password'
+                    autoFocus
+                    ref={this.reauthPasswordRef}
+                    disabled={this.state.reauthSubmitting}
+                  />
+                  {this.state.reauthError && (
+                    <div className='text-danger mt-2' role='alert'>
+                      {this.state.reauthError}
+                    </div>
+                  )}
+                </Modal.Body>
+                <Modal.Footer>
+                  <button
+                    type='button'
+                    className='btn btn-light'
+                    onClick={this.cancelReauthentication}
+                    disabled={this.state.reauthSubmitting}
+                  >
+                    Log out
+                  </button>
+                  <button
+                    type='submit'
+                    className='btn btn-primary'
+                    disabled={this.state.reauthSubmitting}
+                  >
+                    {this.state.reauthSubmitting ? 'Signing in…' : 'Continue'}
+                  </button>
+                </Modal.Footer>
+              </form>
+            </Modal>
             <Modal
               show={this.state.showIncompleteDailyProgressTwo}
               onHide={this.closeIncompleteDailyProgressTwo}

@@ -200,12 +200,23 @@ const DailyProgressTwo = ({ valuesSet, formData: propFormData, userObj: propUser
       try {
         const homeId = propUserObj?.homeId || userObj?.homeId;
         const { data } = await axios.get(`/api/client/${homeId}?active=true`);
+        if (!Array.isArray(data)) {
+          throw new Error(`Unexpected clients response: ${typeof data}`);
+        }
         const activeClients = data.filter(
           (client) => !client.hasOwnProperty("active") || client.active === true
         );
         setFormData((prev) => ({ ...prev, clients: activeClients }));
       } catch (error) {
-        alert("Error loading clients");
+        console.error("Error loading clients", error);
+        const status = error?.response?.status;
+        if (status === 401) {
+          alert("Your session has expired. Please log in again to load clients.");
+        } else if (status === 403) {
+          alert("You don't have permission to view clients for this home.");
+        } else {
+          alert("Error loading clients");
+        }
       }
     };
 
