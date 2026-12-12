@@ -18,16 +18,39 @@ const MEDICATION_ERROR_TYPES = [
   "other",
 ];
 
+// A dose entry. Since the "Log a dose" flow, entries are written only by
+// routes/api/medicationRouter.js's dose endpoints, which stamp the logged*/
+// administeredAt/late fields server-side. Older entries (typed into the grid
+// before that) have just time/initials/amountRemaining.
 const doseSchema = new mongoose.Schema(
   {
+    // "HH:MM" (24h) for logged entries; free text on older entries.
     time: { type: String, default: "" },
     initials: { type: String, default: "" },
     amountRemaining: { type: String, default: "" },
+    // The child refused this dose (shown as "*" in the log's time box).
+    refused: { type: Boolean },
     errorType: { type: String, enum: MEDICATION_ERROR_TYPES },
     // Optional IncidentReport._id for the same child and home - checked
     // server-side in routes/api/medicationRouter.js, and only allowed on a
     // dose that has an errorType.
     linkedIncidentReportId: { type: String },
+
+    // When the dose was given: the log's month + day + time, in the
+    // logging browser's timezone (tzOffsetMinutes, as Date#getTimezoneOffset).
+    administeredAt: { type: Date },
+    tzOffsetMinutes: { type: Number },
+    // Who recorded it and when (server clock) - the record must be updated
+    // within 2 hours of administration; `late` is set when it wasn't.
+    loggedBy: { type: String },
+    loggedByName: { type: String },
+    loggedAt: { type: Date },
+    late: { type: Boolean },
+    // Last correction after it was logged (by its logger within 2 hours,
+    // or by an administrator).
+    correctedBy: { type: String },
+    correctedByName: { type: String },
+    correctedAt: { type: Date },
   },
   { _id: false }
 );
@@ -58,6 +81,11 @@ const singleMedicationSchema = new mongoose.Schema({
   otherFrequency: { type: String, default: "" },
   reasonPrescribed: { type: String, default: "" },
   prnReasonDetails: { type: String, default: "" },
+  // Set by an administrator when the medication is stopped. A medication
+  // with doses logged can't be removed from the log (that would erase part
+  // of the cumulative record), so it's marked discontinued instead; staff
+  // can no longer log doses for it, and it isn't carried into next month.
+  discontinued: { type: Boolean, default: false },
 
   logTable: { type: logTableSchema, default: () => ({ days: [] }) }
 });
@@ -93,6 +121,9 @@ const medicationLogSchema = new mongoose.Schema({
   pharmacyPhone: { type: String, default: "" },
 
   medications: { type: [singleMedicationSchema], default: [] },
+  // The earlier month's log this one's setup was copied from, when it was
+  // started automatically for a new month (see POST /:homeId/month/:childId).
+  carriedForwardFrom: { type: String },
 
   caregivers: { type: [caregiverSchema], default: [] },
 
