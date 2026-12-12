@@ -206,9 +206,9 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
     }
   };
 
-  // Fixed column widths (out of 12), shared by the header and every row so
-  // they line up - equal-width Cols let the wide Actions buttons push the
-  // row's other cells out of alignment with the header.
+  // The header and every row share the clientActionsCol class (a fixed-width
+  // Actions column, see App.css) so the columns line up; the other columns
+  // split the remaining width equally.
   if (showClients) {
     return (
       <div className="formCompNoBg">

@@ -239,7 +239,12 @@ router.post(
       .save()
       .then((client) => res.json(client))
       .catch((e) => {
-        e;
+        // Previously swallowed with no response, leaving the browser waiting
+        // on a request that never finished.
+        console.error("Error creating Face Sheet:", e);
+        res
+          .status(500)
+          .json({ success: false, message: "Error saving the Face Sheet. Please try again." });
       });
   }
 );
