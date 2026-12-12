@@ -399,10 +399,20 @@ router.delete("/:homeId/:id/", async (req, res) => {
           .json({ success: false, message: "Client not found" });
       }
       // The ICWA screening belongs to the Face Sheet - don't leave it behind.
-      await IcwaScreening.deleteOne({
-        homeId: user.homeId,
-        clientId: String(req.params.id),
-      });
+      // The client is already deleted at this point, so a failure here is
+      // logged rather than reported as a failed delete (a retry would only
+      // get "Client not found").
+      try {
+        await IcwaScreening.deleteOne({
+          homeId: user.homeId,
+          clientId: String(req.params.id),
+        });
+      } catch (e) {
+        console.error(
+          `Client ${req.params.id} deleted, but removing its ICWA screening failed:`,
+          e
+        );
+      }
       res.json(data);
     })
     .catch((e) => {

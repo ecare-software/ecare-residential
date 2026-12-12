@@ -55,10 +55,23 @@ const TEXT_FIELDS = [
 ];
 const MAX_TEXT_LENGTH = 10000;
 
-const todayLocal = () => {
-  const d = new Date();
+// The latest date that can be "today" for the person saving. The form uses
+// the browser's local date, and the server's clock may be in a different
+// timezone, so this allows for that (the same margin as the Medication Log's
+// month check) rather than using the server's own date.
+const latestAllowedDate = () => {
+  const d = new Date(Date.now() + 14 * 60 * 60 * 1000);
   const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+};
+
+// A real calendar day - Date alone rolls "2025-02-30" over to March 2.
+const isRealDate = (value) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  const [y, mo, d] = m.slice(1).map(Number);
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
 };
 
 // Builds the stored fields from the request body, taking only known keys
@@ -91,14 +104,9 @@ const readScreening = (body) => {
   const date = body.dateScreened;
   if (!date) {
     missing.unshift("Date Screened");
-  } else if (
-    typeof date !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-    isNaN(new Date(date).getTime()) ||
-    date < "2000-01-01"
-  ) {
+  } else if (typeof date !== "string" || !isRealDate(date) || date < "2000-01-01") {
     return { error: "Date Screened is not a valid date" };
-  } else if (date > todayLocal()) {
+  } else if (date > latestAllowedDate()) {
     return { error: "Date Screened can't be in the future" };
   } else {
     fields.dateScreened = date;

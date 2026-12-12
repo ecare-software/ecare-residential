@@ -307,7 +307,11 @@ const MedicationLog = ({
         }
         loadLog(data.log);
         const notices = [];
-        if (data.carriedForward) {
+        if (data.preview) {
+          notices.push(
+            `${selectedChild.name} doesn't have a log for ${monthLabel(monthYear)} yet. It uses the medication information from their previous Medication Log, and is saved when the first dose or signature is recorded.`
+          );
+        } else if (data.carriedForward) {
           notices.push(
             `This month's log was started from ${selectedChild.name}'s previous Medication Log. The dose record below starts empty.`
           );
@@ -538,7 +542,23 @@ const MedicationLog = ({
   // Saving the form (setup, signatures, Finish Later / Submit)
   // ---------------------------------------------------------------------
 
-  const buildPayload = (status) => {
+  // A month opened from the menu with no log yet is a preview (no _id) built
+  // from the child's previous log; it's saved ("started") only when
+  // something is first recorded on it. Returns the saved log.
+  // Saves the preview. `startedNow` is false if someone else had already
+  // started this month's log - the response is then their log.
+  const startPreview = async () => {
+    const { data } = await axios.post(`/api/medication/${homeId}/month/${selectedChild.id}`, {
+      monthYear: savedLog?.monthYear || monthYear,
+      start: true,
+    });
+    if (!data?.log?._id) throw new Error("This month's log couldn't be started.");
+    return { log: data.log, startedNow: data.startedNow === true };
+  };
+  // For logging a dose: adding a dose is safe on whichever log exists.
+  const ensureSavedLog = async () => (savedLog?._id ? savedLog : (await startPreview()).log);
+
+  const buildPayload = (status, isCreate) => {
     const caregivers = [0, 1].map((i) => {
       const ref = sigRefs.current[i];
       let sig = signatures[i];
@@ -562,7 +582,7 @@ const MedicationLog = ({
     return {
       // createDate only for a brand-new record - re-sending it on every
       // PUT would be treated as an admin back-dating the record.
-      ...(currentFormId ? {} : { createDate: new Date() }),
+      ...(isCreate ? { createDate: new Date() } : {}),
       homeId,
       child: { childId: selectedChild.id || "", name: selectedChild.name || "" },
       unit,
@@ -609,7 +629,8 @@ const MedicationLog = ({
   };
 
   const saveForm = async (status, successMessage) => {
-    if (!currentFormId && !isAdmin) return;
+    const isPreview = !!savedLog && !savedLog._id;
+    if (!currentFormId && !isPreview && !isAdmin) return;
     if (!selectedChild.id) {
       alert("Please select a child.");
       return;
@@ -619,9 +640,26 @@ const MedicationLog = ({
       return;
     }
     try {
-      const payload = buildPayload(status);
-      const { data } = currentFormId
-        ? await axios.put(`/api/medication/${currentFormId}`, payload)
+      // A preview is started first, then saved like any existing log -
+      // unless someone else started it meanwhile: this form's copy is then
+      // out of date (their signatures or setup would be overwritten), so
+      // show theirs and let the user review it first.
+      let targetId = currentFormId;
+      if (!targetId && isPreview) {
+        const started = await startPreview();
+        if (!started.startedNow) {
+          loadLog(started.log);
+          setLogNotice("");
+          alert(
+            "Someone else started this month's Medication Log while you had it open. It has been reloaded with their changes - please review it and save again."
+          );
+          return;
+        }
+        targetId = started.log._id;
+      }
+      const payload = buildPayload(status, !targetId);
+      const { data } = targetId
+        ? await axios.put(`/api/medication/${targetId}`, payload)
         : await axios.post("/api/medication", payload);
       loadLog(data);
       setNeedsSetup(false);
@@ -736,7 +774,9 @@ const MedicationLog = ({
           <Input
             type="month"
             value={monthYear}
-            disabled={openedFromReport}
+            // Fixed for a log opened from Reports - except an older log saved
+            // without a month, which an administrator needs to be able to set.
+            disabled={openedFromReport && !(isAdmin && !isValidMonth(savedLog?.monthYear))}
             onChange={(e) => setMonthYear(e.target.value)}
           />
         </FormRow>
@@ -953,6 +993,12 @@ const MedicationLog = ({
 
         {showRecord && !lockedForStaff && (
           <LogDosePanel
+            // A fresh panel (date, medication) for each child/month -
+            // otherwise switching month would keep the previous month's
+            // date. Not keyed by _id: a preview gets one when its first dose
+            // starts it, and remounting then would drop the confirmation.
+            key={`${selectedChild.id}-${savedLog.monthYear}`}
+            ensureLog={ensureSavedLog}
             log={savedLog}
             homeId={homeId}
             renderIncidentOptions={renderIncidentOptions}
@@ -1178,7 +1224,7 @@ const DoseGrid = ({ med }) => {
 
 // Quick entry for one dose: pick the medication, and the day/time default
 // to now. Initials, who logged it and when are recorded by the server.
-const LogDosePanel = ({ log, homeId, renderIncidentOptions, onSaved }) => {
+const LogDosePanel = ({ log, homeId, ensureLog, renderIncidentOptions, onSaved }) => {
   const monthYear = log?.monthYear || "";
   const activeMeds = (log?.medications || []).filter((m) => !m.discontinued);
   const todayStr = localDateString(new Date());
@@ -1239,7 +1285,9 @@ const LogDosePanel = ({ log, homeId, renderIncidentOptions, onSaved }) => {
     }
     setSaving(true);
     try {
-      const { data } = await axios.post(`/api/medication/${homeId}/${log._id}/doses`, {
+      // Starts this month's log first if it's still a preview.
+      const target = await ensureLog();
+      const { data } = await axios.post(`/api/medication/${homeId}/${target._id}/doses`, {
         medicationId: medKey(med),
         day: dayNumber,
         time,
@@ -1262,7 +1310,7 @@ const LogDosePanel = ({ log, homeId, renderIncidentOptions, onSaved }) => {
       setLinkedIncidentReportId("");
       setTime(nowTime());
     } catch (err) {
-      setMessage({ type: "error", text: err?.response?.data?.error || "Failed to log the dose." });
+      setMessage({ type: "error", text: err?.response?.data?.error || err?.message || "Failed to log the dose." });
     } finally {
       setSaving(false);
     }
@@ -1356,11 +1404,21 @@ const DoseEntries = ({ med, log, homeId, canChangeDose, renderIncidentOptions, o
   );
   if (!entries.length) return null;
 
-  const send = async (body) => {
+  // `expected` identifies the entry as shown here, so the server changes
+  // that entry even if others on the day have shifted since this loaded (and
+  // refuses if it's been changed or removed meanwhile).
+  const send = async (dose, body) => {
     setBusy(true);
     try {
       const { data } = await axios.put(`/api/medication/${homeId}/${log._id}/doses`, {
         medicationId: medKey(med),
+        expected: {
+          loggedAt: dose.loggedAt || undefined,
+          loggedBy: dose.loggedBy || undefined,
+          time: dose.time || "",
+          initials: dose.initials || "",
+          amountRemaining: dose.amountRemaining || "",
+        },
         ...body,
       });
       onSaved(data);
@@ -1383,13 +1441,13 @@ const DoseEntries = ({ med, log, homeId, canChangeDose, renderIncidentOptions, o
     });
   };
 
-  const saveEdit = ({ day, doseIndex }) => {
+  const saveEdit = ({ day, dose, doseIndex }) => {
     const givenAt = administeredDate(log.monthYear, day, draft.time);
     if (!givenAt) {
       alert("Please enter the time the dose was given.");
       return;
     }
-    send({
+    send(dose, {
       day,
       doseIndex,
       time: draft.time,
@@ -1401,9 +1459,9 @@ const DoseEntries = ({ med, log, homeId, canChangeDose, renderIncidentOptions, o
     });
   };
 
-  const remove = ({ day, doseIndex }) => {
+  const remove = ({ day, dose, doseIndex }) => {
     if (!window.confirm("Remove this dose entry? This can't be undone.")) return;
-    send({ day, doseIndex, action: "remove" });
+    send(dose, { day, doseIndex, action: "remove" });
   };
 
   return (

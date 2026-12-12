@@ -166,18 +166,25 @@ const doseHasEntry = (dose) =>
 const medHasEntries = (med) =>
   (med?.logTable?.days || []).some((day) => (day?.doses || []).some(doseHasEntry));
 
-// Keeps every recorded dose and re-sizes the empty slots to the (possibly
-// new) frequency, so changing a medication's frequency never drops a dose
-// that was already logged.
+// Re-sizes each day's slots to the (possibly new) frequency without moving
+// anything: every dose stays at its index (that's its "Time n" row in the
+// grid), and only empty slots at the end are added or trimmed - so a
+// setup save never drops a logged dose or shifts it to another slot.
 function reshapeLogTable(logTable, frequency, monthYear) {
   const count = doseCountFor(frequency);
   const byDay = new Map(
-    (logTable?.days || []).map((day) => [Number(day.day), (day.doses || []).filter(doseHasEntry)])
+    (logTable?.days || []).map((day) => [Number(day.day), [...(day.doses || [])]])
   );
   const lastDay = Math.max(daysInMonth(monthYear), ...[...byDay.keys()].filter(Number.isFinite));
   const days = [];
   for (let d = 1; d <= lastDay; d++) {
-    const doses = [...(byDay.get(d) || [])];
+    let doses = byDay.get(d) || [];
+    if (count === 0) {
+      // PRN/Other have no scheduled slots - empty ones would only show as
+      // blank rows (entries are identified by contents, not position).
+      doses = doses.filter(doseHasEntry);
+    }
+    while (doses.length > count && !doseHasEntry(doses[doses.length - 1])) doses.pop();
     while (doses.length < count) doses.push(emptyDose());
     days.push({ day: d, doses });
   }
@@ -200,6 +207,12 @@ function medicationSetup(m) {
 }
 
 const medKey = (m) => String(m?.medicationId || m?.id || "");
+
+// A medication's id, derived from what's stored (its own subdocument _id for
+// an older medication saved without one) so it's the same every time it's
+// computed - never a fresh random id.
+const stableMedId = (m) =>
+  String(m?.medicationId || m?.id || (m?._id ? m._id : crypto.randomUUID()));
 
 // Builds the medications to store from a setup save: setup fields from the
 // request, dose entries from what's stored. Returns { medications, error }.
@@ -227,7 +240,7 @@ function mergeMedicationSetup(requestMeds, existingMeds, monthYear) {
       used.add(match);
       medications.push({
         ...(match._id ? { _id: match._id } : {}),
-        medicationId: match.medicationId || match.id || crypto.randomUUID(),
+        medicationId: stableMedId(match),
         id: match.id || match.medicationId,
         ...setup,
         logTable: reshapeLogTable(match.logTable, setup.frequency, monthYear),
@@ -346,6 +359,36 @@ function parseDoseFields(body, monthYear, dayNumber) {
     return { error: "A dose can't be logged for a time that hasn't happened yet." };
   }
   return { fields, error: null };
+}
+
+// Whether `dose` is the entry the user was looking at. The client sends what
+// it showed (`expected`): who logged it and when, or - for older entries
+// typed into the grid, which have no logger - their time/initials/amount.
+// Positions alone aren't enough: another correction or removal may have
+// shifted the day's entries since the user loaded the log.
+function isExpectedDose(dose, expected) {
+  if (!expected || typeof expected !== "object" || !doseHasEntry(dose)) return false;
+  if (expected.loggedAt) {
+    const a = new Date(dose.loggedAt || 0).getTime();
+    const b = new Date(expected.loggedAt).getTime();
+    return !Number.isNaN(b) && a === b && (dose.loggedBy || "") === String(expected.loggedBy || "");
+  }
+  return (
+    !dose.loggedAt &&
+    (dose.time || "") === String(expected.time || "") &&
+    (dose.initials || "") === String(expected.initials || "") &&
+    (dose.amountRemaining || "") === String(expected.amountRemaining || "")
+  );
+}
+
+const ENTRY_CHANGED_ERROR =
+  "That dose entry was changed or removed by someone else. Reload the log to see the latest version.";
+
+// The latest month a log may be started for. The server's clock may be
+// ahead of or behind the home's, so this allows for timezones.
+function latestStartableMonth() {
+  const d = new Date(Date.now() + 14 * 60 * 60 * 1000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
 function findMedication(medications, medicationId) {
@@ -521,10 +564,13 @@ router.post("/", async (req, res) => {
 });
 
 // The child's Medication Log for a month - what staff open to log doses.
-// If there isn't one yet but the child has an earlier month's log, this
-// month's is started from that log's setup (dose grid empty). If the child
-// has never had one, responds { needsSetup: true }: an administrator has to
-// set it up first.
+// If there isn't one yet but the child has an earlier month's log, responds
+// with a preview of this month's log built from that log's setup (dose grid
+// empty, no _id) - nothing is saved just for looking. It's saved when the
+// first thing is recorded on it: the client re-sends with { start: true }
+// (see ensureSavedLog in MedicationLog.js), which only works once the month
+// has begun. If the child has never had a log, responds { needsSetup: true }:
+// an administrator has to set it up first.
 router.post("/:homeId/month/:childId", async (req, res) => {
   const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
   if (errorResponse) {
@@ -570,7 +616,9 @@ router.post("/:homeId/month/:childId", async (req, res) => {
       medications: (previous.medications || [])
         .filter((m) => !m.discontinued)
         .map((m) => ({
-          medicationId: m.medicationId || m.id || crypto.randomUUID(),
+          // Same id in the preview and in the log saved from it - the
+          // preview's ids are what the first dose is logged against.
+          medicationId: stableMedId(m),
           id: m.id || m.medicationId,
           ...medicationSetup(m),
           logTable: emptyLogTable(m.frequency, monthYear),
@@ -584,16 +632,28 @@ router.post("/:homeId/month/:childId", async (req, res) => {
       status: "IN_PROGRESS",
       lastEditDate: new Date(),
     });
+    if (req.body?.start !== true) {
+      const preview = flatten(carried);
+      delete preview._id;
+      return res.json({ log: preview, otherLogsThisMonth: 0, carriedForward: true, preview: true });
+    }
+    // Administrators may set up a month in advance; staff only start the
+    // current one (doses can't be logged ahead of time anyway).
+    if (monthYear > latestStartableMonth() && !isAdminUser(authUser)) {
+      return res.status(400).json({
+        error: "This month hasn't started yet, so its Medication Log can't be started.",
+      });
+    }
     await carried.save();
 
-    // Two people opening the child at the same moment could each start the
-    // month - keep the first one created and drop the other (it's empty).
+    // Two people starting the month at the same moment could each save
+    // one - keep the first one created and drop the other (it's empty).
     const all = await MedicationLog.find(forMonth).sort({ createDate: 1, _id: 1 });
     if (all.length > 1 && String(all[0]._id) !== String(carried._id)) {
       await MedicationLog.deleteOne({ _id: carried._id });
-      return res.json({ log: flatten(all[0]), otherLogsThisMonth: 0 });
+      return res.json({ log: flatten(all[0]), otherLogsThisMonth: 0, startedNow: false });
     }
-    return res.json({ log: flatten(carried), otherLogsThisMonth: 0, carriedForward: true });
+    return res.json({ log: flatten(carried), otherLogsThisMonth: 0, carriedForward: true, startedNow: true });
   } catch (err) {
     console.error("Error opening monthly medication log:", err);
     res.status(500).json({ error: "Failed to open the Medication Log" });
@@ -663,8 +723,14 @@ router.post("/:homeId/:id/doses", async (req, res) => {
       }
       day.doses = day.doses || [];
       const slots = doseCountFor(med.frequency);
+      // Older logs can be missing days or slots (e.g. a grid saved before
+      // the month was set) - give the day its scheduled slots first.
+      while (day.doses.length < slots) day.doses.push(emptyDose());
       if (slots > 0) {
-        const open = day.doses.findIndex((d) => !doseHasEntry(d));
+        // Count what's logged (a dose can sit in any slot, e.g. after a
+        // frequency change) and only fill slots within the schedule.
+        const logged = day.doses.filter(doseHasEntry).length;
+        const open = logged >= slots ? -1 : day.doses.slice(0, slots).findIndex((d) => !doseHasEntry(d));
         if (open === -1) {
           return {
             error: `All ${slots} scheduled dose${slots === 1 ? "" : "s"} of ${med.name} for day ${dayNumber} ${slots === 1 ? "has" : "have"} already been logged. If one of them is wrong, correct that entry instead.`,
@@ -705,11 +771,22 @@ router.put("/:homeId/:id/doses", async (req, res) => {
       const med = medIndex === -1 ? null : medications[medIndex];
       const dayNumber = Number(req.body?.day);
       const day = med?.logTable?.days?.find((d) => Number(d.day) === dayNumber);
-      const doseIndex = Number(req.body?.doseIndex);
-      const dose = Number.isInteger(doseIndex) ? day?.doses?.[doseIndex] : null;
-      if (!dose || !doseHasEntry(dose)) {
-        return { status: 404, error: "That dose entry wasn't found. Reload the log and try again." };
+      // `doseIndex` is where the entry was when the user loaded the log;
+      // `expected` says which entry it is. Use the position only if it
+      // still holds that entry, otherwise find the entry on that day.
+      const expected = req.body?.expected;
+      if (!expected || typeof expected !== "object") {
+        return { error: "Please reload the log and try again." };
       }
+      const hint = Number(req.body?.doseIndex);
+      let doseIndex = Number.isInteger(hint) && isExpectedDose(day?.doses?.[hint], expected) ? hint : -1;
+      if (doseIndex === -1 && day) {
+        doseIndex = (day.doses || []).findIndex((d) => isExpectedDose(d, expected));
+      }
+      if (doseIndex === -1) {
+        return { status: 409, error: ENTRY_CHANGED_ERROR };
+      }
+      const dose = day.doses[doseIndex];
 
       if (!isAdmin) {
         const ownEntry = dose.loggedBy && dose.loggedBy === authUser.email;
@@ -921,9 +998,22 @@ const updateMedicationLog = async (req, res) => {
           if (!isValidMonth(body.monthYear)) {
             return { error: MONTH_REQUIRED_ERROR };
           }
-          if (anyDoses) {
+          // An older log saved without a month can have one set even with
+          // entries on it; once set, the month is fixed once doses exist.
+          if (anyDoses && isValidMonth(existing.monthYear)) {
             return {
               error: "This Medication Log already has doses logged, so its month can't be changed.",
+            };
+          }
+          const lastEntryDay = Math.max(
+            0,
+            ...(existing.medications || []).flatMap((m) =>
+              (m.logTable?.days || []).filter((d) => (d.doses || []).some(doseHasEntry)).map((d) => Number(d.day) || 0)
+            )
+          );
+          if (lastEntryDay > daysInMonth(body.monthYear)) {
+            return {
+              error: `This log has entries on day ${lastEntryDay}, which isn't in the month you chose.`,
             };
           }
           updates.monthYear = body.monthYear;
@@ -945,6 +1035,23 @@ const updateMedicationLog = async (req, res) => {
           }
           updates.child = child;
           updates.childMeta_name = child.name;
+        }
+
+        // Same one-log-per-child-per-month rule as POST /.
+        if ((updates.monthYear || updates.child) && isValidMonth(monthAfter)) {
+          const childAfter = updates.child || existing.child;
+          const duplicate = await MedicationLog.findOne({
+            _id: { $ne: existing._id },
+            homeId: authUser.homeId,
+            "child.childId": childAfter?.childId,
+            monthYear: monthAfter,
+          }).select("_id");
+          if (duplicate) {
+            return {
+              status: 409,
+              error: `${childAfter?.name || "This child"} already has a Medication Log for that month. Open that log instead.`,
+            };
+          }
         }
 
         SETUP_FIELDS.forEach((key) => {
