@@ -273,15 +273,33 @@ router.get("/:homeId", requireSameHomeReader, (req, res) => {
   // ?summary=true returns only the fields the Manage Clients list renders.
   // Full records carry childMeta_photo as a base64 data URL, which made the
   // list payload grow with every photo uploaded.
+  // The full (non-summary) list feeds the forms' client dropdowns, none of
+  // which render the photo - so it's excluded here too. The Face Sheet loads
+  // its photo through GET /:clientId/:homeId instead.
   const projection = req.query.summary
     ? "childMeta_name childMeta_dateOfAdmission childMeta_dischargeDate active homeId"
-    : null;
+    : "-childMeta_photo";
+  // Sorted in Node rather than with .sort(): with no index on childMeta_name,
+  // Mongo sorts in memory and fails outright ("Sort exceeded memory limit of
+  // 33554432 bytes") once a home's client documents pass 32MB. Order matches
+  // the previous { childMeta_name: -1 } (missing names last).
+  const nameOf = (c) =>
+    typeof c.childMeta_name === "string" ? c.childMeta_name : "";
   Client.find(filter, projection)
-    .sort({ childMeta_name: -1 })
     .lean()
     .exec()
-    .then((clients) => res.json(clients))
-    .catch((err) => res.status(404).json({ success: false }));
+    .then((clients) => {
+      clients.sort((a, b) => {
+        const an = nameOf(a);
+        const bn = nameOf(b);
+        return an < bn ? 1 : an > bn ? -1 : 0;
+      });
+      res.json(clients);
+    })
+    .catch((err) => {
+      console.error(`GET /api/client/${req.params.homeId} failed:`, err);
+      res.status(500).json({ success: false, message: "Error loading clients" });
+    });
 });
 
 // Update a client by ID
