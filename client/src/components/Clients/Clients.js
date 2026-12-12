@@ -209,10 +209,6 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
   // Fixed column widths (out of 12), shared by the header and every row so
   // they line up - equal-width Cols let the wide Actions buttons push the
   // row's other cells out of alignment with the header.
-  const colWidths = showActive
-    ? { actions: 5, name: 4, admission: 3 }
-    : { actions: 5, name: 3, admission: 2, discharge: 2 };
-
   if (showClients) {
     return (
       <div className="formCompNoBg">
@@ -271,28 +267,24 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
             </button>
           </div>
           <div className="form-group logInInputField d-flex mt-3 border-bottom">
-            <Col xs={colWidths.actions} className="control-label">
+            <Col className="control-label clientActionsCol">
                <label style={{ fontWeight: "bold" }}>Actions</label>
             </Col>
-            <Col xs={colWidths.name} className="control-label">
+            <Col className="control-label">
               <label>Name</label>
             </Col>
-            <Col xs={colWidths.admission}>
+            <Col>
               <label className="control-label">Date of Admission</label>
             </Col>
             {!showActive && (
-              <Col xs={colWidths.discharge}>
+              <Col>
                 <label className="control-label">Discharge Date</label>
               </Col>
             )}
           </div>
           {visibleClients.map((client) => (
             <div className="form-group logInInputField d-flex mt-3" key={client._id}>
-              <Col
-                xs={colWidths.actions}
-                className="control-label d-flex"
-                style={{ flexWrap: "wrap" }}
-              >
+              <Col className="control-label d-flex clientActions clientActionsCol">
                 <button
                   className="btn btn-light extraInfoButton"
                   onClick={() => {
@@ -302,7 +294,7 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
                   Open
                 </button>
                 <button
-                  className="btn btn-light extraInfoButton ml-2"
+                  className="btn btn-light extraInfoButton"
                   onClick={() => {
                     setClient(client, "checklist");
                   }}
@@ -310,7 +302,7 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
                   Checklist
                 </button>
                 <button
-                  className="btn btn-light extraInfoButton ml-2"
+                  className="btn btn-light extraInfoButton"
                   onClick={() => {
                     setClient(client, "icwa");
                   }}
@@ -318,7 +310,7 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
                   ICWA
                 </button>
                 <button
-                  className="btn btn-link extraInfoButton"
+                  className="btn btn-light extraInfoButton"
                   onClick={() => {
                     // Discharge opens the Discharge Summary for this child;
                     // submitting it is what moves them to Inactive (see
@@ -331,27 +323,19 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
                     }
                   }}
                 >
-                  <span
-                    style={{
-                      textDecoration: "none",
-                      color: "#444",
-                      cursor: "pointer",
-                    }}
-                  >
-                    {showActive ? "Discharge" : "Activate"}
-                  </span>
+                  {showActive ? "Discharge" : "Activate"}
                 </button>
               </Col>
-              <Col xs={colWidths.name} className="control-label">
+              <Col className="control-label">
                 <label>{client.childMeta_name}</label>
               </Col>
-              <Col xs={colWidths.admission}>
+              <Col>
                 <label className="control-label">
                   {client.childMeta_dateOfAdmission}
                 </label>
               </Col>
               {!showActive && (
-                <Col xs={colWidths.discharge}>
+                <Col>
                   <label className="control-label">
                     {client.childMeta_dischargeDate}
                   </label>

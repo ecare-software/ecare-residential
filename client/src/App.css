@@ -241,6 +241,44 @@ input {
   text-align: left;
 }
 
+/* Manage Clients list (Clients.js). On desktop the Actions column is a
+   fixed width sized for Open / Checklist / ICWA / Discharge on one line, and
+   the Name and date columns share the rest. Narrower screens can't fit all
+   four plus the columns, so there the buttons wrap instead. */
+.clientActionsCol {
+  flex: 0 0 50%;
+  max-width: 50%;
+}
+
+.clientActions {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 8px;
+}
+
+.clientActions .btn {
+  white-space: nowrap;
+}
+
+@media only screen and (min-width: 1226px) {
+  .clientActionsCol {
+    flex: 0 0 380px;
+    max-width: 380px;
+  }
+
+  .clientActions {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Manage Clients list: wider page (see wideClientList in App.js). */
+@media only screen and (min-width: 768px) {
+  #mainContainer.wideView {
+    width: 92%;
+    max-width: none;
+  }
+}
+
 .defaultSubLabel {
   font-weight: 900;
   /* margin2px; */
