@@ -5,6 +5,7 @@ import "../LogInContainer/LogInContainer.css";
 import Axios from "axios";
 import FaceSheet from "../Forms/FaceSheet";
 import FosterChecklist from "./FosterChecklist";
+import IcwaScreening from "./IcwaScreening";
 import { Col } from "react-bootstrap";
 
 // The list only needs names/admission dates; full records (with base64
@@ -33,6 +34,12 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
   const [showActive, setShowActive] = useState(true);
   const [isLoadingClient, setIsLoadingClient] = useState(false);
   const [clientLoadError, setClientLoadError] = useState(null);
+  // True while showing the ICWA screening straight after Add New Client.
+  const [isNewClientFlow, setIsNewClientFlow] = useState(false);
+  // Message shown above the client list after the new-client flow ends.
+  const [listNotice, setListNotice] = useState(null);
+  // Set by finishNewClient: whether the ICWA screening was saved.
+  const newClientIcwaSaved = useRef(false);
   // Guards the full-record fetch in setClient. Each open bumps the ID, and
   // only the response matching the latest ID may touch state - otherwise a
   // slow request for client A could land after the user went Back and
@@ -55,8 +62,29 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
       setIsLoadingClient(false);
       setIsClientSelected(false);
       setSelectedClient(null);
+      // Leaving the new-client flow (Save, Skip for now, or Back): say
+      // what was submitted. The Face Sheet is saved at this point either way.
+      if (isNewClientFlow && selectedClient) {
+        const name = selectedClient.childMeta_name;
+        setListNotice(
+          newClientIcwaSaved.current
+            ? {
+                type: "success",
+                text: `Face Sheet and ICWA screening for ${name} were submitted successfully.`,
+              }
+            : {
+                type: "warning",
+                text: `Face Sheet for ${name} was submitted successfully. The ICWA screening hasn't been completed yet - use the ICWA button on ${name}'s row to finish it.`,
+              }
+        );
+      }
+      newClientIcwaSaved.current = false;
       setSelectedView("facesheet");
       setClientLoadError(null);
+      setIsNewClientFlow(false);
+    } else {
+      // Opening a client or Add New Client: the old message no longer applies.
+      setListNotice(null);
     }
 
     setShowClients(showClientForm);
@@ -111,6 +139,7 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
 
     setIsClientSelected(true);
     doToggleClientDisplay(false);
+    setIsNewClientFlow(false);
     setSelectedView(view);
     setSelectedClient(null);
     setClientLoadError(null);
@@ -139,6 +168,25 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
     }
   };
 
+  // A new client's Face Sheet was just saved: go on to their ICWA screening.
+  const handleClientCreated = (client) => {
+    cancelClientRequest();
+    setSelectedClient(client);
+    setIsClientSelected(true);
+    setClientLoadError(null);
+    setIsLoadingClient(false);
+    setIsNewClientFlow(true);
+    setSelectedView("icwa");
+  };
+
+  // End of the new-client flow: back to the list, where the effect above
+  // shows the result.
+  const finishNewClient = (icwaSaved) => {
+    newClientIcwaSaved.current = icwaSaved;
+    window.scrollTo(0, 0);
+    doToggleClientDisplay(true);
+  };
+
   const deleteClientCall = async (value, active) => {
     if (
       window.confirm(
@@ -158,13 +206,9 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
     }
   };
 
-  // Fixed column widths (out of 12), shared by the header and every row so
-  // they line up - equal-width Cols let the wide Actions buttons push the
-  // row's other cells out of alignment with the header.
-  const colWidths = showActive
-    ? { actions: 5, name: 4, admission: 3 }
-    : { actions: 5, name: 3, admission: 2, discharge: 2 };
-
+  // The header and every row share the clientActionsCol class (a fixed-width
+  // Actions column, see App.css) so the columns line up; the other columns
+  // split the remaining width equally.
   if (showClients) {
     return (
       <div className="formCompNoBg">
@@ -172,6 +216,22 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
           <h2 className="formTitle">Clients</h2>
         </div>
         <div className="formFieldsMobile">
+          {listNotice && (
+            <div
+              className={`alert alert-${listNotice.type} inline-notice d-flex align-items-start`}
+              role="status"
+            >
+              <span style={{ flex: 1 }}>{listNotice.text}</span>
+              <button
+                type="button"
+                className="close ml-3"
+                aria-label="Dismiss"
+                onClick={() => setListNotice(null)}
+              >
+                <span aria-hidden="true">&times;</span>
+              </button>
+            </div>
+          )}
           <div style={{ height: "25px" }}>
             <IfPending state={getAllClients}>
               <h4>Loading...</h4>
@@ -207,28 +267,24 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
             </button>
           </div>
           <div className="form-group logInInputField d-flex mt-3 border-bottom">
-            <Col xs={colWidths.actions} className="control-label">
+            <Col className="control-label clientActionsCol">
                <label style={{ fontWeight: "bold" }}>Actions</label>
             </Col>
-            <Col xs={colWidths.name} className="control-label">
+            <Col className="control-label">
               <label>Name</label>
             </Col>
-            <Col xs={colWidths.admission}>
+            <Col>
               <label className="control-label">Date of Admission</label>
             </Col>
             {!showActive && (
-              <Col xs={colWidths.discharge}>
+              <Col>
                 <label className="control-label">Discharge Date</label>
               </Col>
             )}
           </div>
           {visibleClients.map((client) => (
             <div className="form-group logInInputField d-flex mt-3" key={client._id}>
-              <Col
-                xs={colWidths.actions}
-                className="control-label d-flex"
-                style={{ flexWrap: "wrap" }}
-              >
+              <Col className="control-label d-flex clientActions clientActionsCol">
                 <button
                   className="btn btn-light extraInfoButton"
                   onClick={() => {
@@ -238,7 +294,7 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
                   Open
                 </button>
                 <button
-                  className="btn btn-light extraInfoButton ml-2"
+                  className="btn btn-light extraInfoButton"
                   onClick={() => {
                     setClient(client, "checklist");
                   }}
@@ -246,7 +302,15 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
                   Checklist
                 </button>
                 <button
-                  className="btn btn-link extraInfoButton"
+                  className="btn btn-light extraInfoButton"
+                  onClick={() => {
+                    setClient(client, "icwa");
+                  }}
+                >
+                  ICWA
+                </button>
+                <button
+                  className="btn btn-light extraInfoButton"
                   onClick={() => {
                     // Discharge opens the Discharge Summary for this child;
                     // submitting it is what moves them to Inactive (see
@@ -259,27 +323,19 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
                     }
                   }}
                 >
-                  <span
-                    style={{
-                      textDecoration: "none",
-                      color: "#444",
-                      cursor: "pointer",
-                    }}
-                  >
-                    {showActive ? "Discharge" : "Activate"}
-                  </span>
+                  {showActive ? "Discharge" : "Activate"}
                 </button>
               </Col>
-              <Col xs={colWidths.name} className="control-label">
+              <Col className="control-label">
                 <label>{client.childMeta_name}</label>
               </Col>
-              <Col xs={colWidths.admission}>
+              <Col>
                 <label className="control-label">
                   {client.childMeta_dateOfAdmission}
                 </label>
               </Col>
               {!showActive && (
-                <Col xs={colWidths.discharge}>
+                <Col>
                   <label className="control-label">
                     {client.childMeta_dischargeDate}
                   </label>
@@ -313,6 +369,16 @@ const Clients = ({ showClientForm, userObj, doToggleClientDisplay, openDischarge
                 userObj={userObj}
                 id="facesheet"
                 formData={selectedClient}
+                onCreated={isClientSelected ? undefined : handleClientCreated}
+              />
+            )}
+
+            {selectedView === "icwa" && selectedClient && (
+              <IcwaScreening
+                client={selectedClient}
+                userObj={userObj}
+                isNewClient={isNewClientFlow}
+                onFinish={finishNewClient}
               />
             )}
 
