@@ -787,13 +787,21 @@ class App extends Component {
 
   render() {
     this.setBackButtonBlock();
+    // The Manage Clients list gets a wider page so its row of action
+    // buttons and columns aren't cramped (the navbar is fixed/full-width,
+    // so it doesn't move).
+    const wideClientList =
+      this.state.doDisplay === 'Clients' && this.state.showClients;
     if (this.state.loggedIn) {
       return (
         <FormCountContext.Provider value={this.state.formCountState}>
         <SeriousIncidentNavContext.Provider
           value={{ openSeriousIncidentReport: this.openSeriousIncidentReport }}
         >
-          <div className='App container' id='mainContainer'>
+          <div
+            className={`App container${wideClientList ? ' wideView' : ''}`}
+            id='mainContainer'
+          >
             <BSNavBar
               logOut={this.logOut}
               toggleDisplay={this.toggleDisplay}

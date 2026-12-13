@@ -40,6 +40,7 @@ const nightMonitoring = require("./routes/api/nightMonitoring");
 const coinbase = require("./routes/api/coinbase");
 const medication = require("./routes/api/medicationRouter");
 const fosterChecklist = require("./routes/api/fosterChecklist");
+const icwaScreening = require("./routes/api/icwaScreening");
 const trainingAttendance = require("./routes/api/trainingAttendance");
 const clothingInventory = require("./routes/api/clothingInventory");
 const roomCheck = require("./routes/api/roomCheck");
@@ -154,6 +155,7 @@ app.use("/api/clientRefusal", clientRefusal);
 app.use("/api/medicationDestruction", medicationDestruction);
 app.use("/api/cssrsScreening", cssrsScreening);
 app.use("/api/dischargeSummary", dischargeSummary);
+app.use("/api/icwaScreening", icwaScreening);
 
 // catch 404 and forward to error handler
 app.use(function (req, res, next) {

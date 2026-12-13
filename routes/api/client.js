@@ -6,9 +6,8 @@ const Client = require("../../models/Client");
 const User = require("../../models/User");
 const { verifyAuthToken } = require("../../utils/authToken");
 
-// Job titles allowed to create/edit a Face Sheet (mirrors
-// client/src/utils/FaceSheetEditRoles.js on the frontend).
-const FACESHEET_EDIT_ROLES = ["Administrator", "Case/Manager", "Owner/CEO"];
+const IcwaScreening = require("../../models/IcwaScreening");
+const { FACESHEET_EDIT_ROLES } = require("../../utils/faceSheetEditRoles");
 
 // Face Sheet fields that must be non-empty, and the "none known" checkbox
 // pairs where either the checkbox or the free-text field must be filled in.
@@ -240,7 +239,12 @@ router.post(
       .save()
       .then((client) => res.json(client))
       .catch((e) => {
-        e;
+        // Previously swallowed with no response, leaving the browser waiting
+        // on a request that never finished.
+        console.error("Error creating Face Sheet:", e);
+        res
+          .status(500)
+          .json({ success: false, message: "Error saving the Face Sheet. Please try again." });
       });
   }
 );
@@ -388,11 +392,26 @@ router.delete("/:homeId/:id/", async (req, res) => {
   // Scope by the verified user's own homeId, not the client-supplied URL
   // param, so a record belonging to a different home can never be deleted.
   Client.deleteOne({ _id: req.params.id, homeId: user.homeId })
-    .then((data) => {
+    .then(async (data) => {
       if (!data.deletedCount) {
         return res
           .status(404)
           .json({ success: false, message: "Client not found" });
+      }
+      // The ICWA screening belongs to the Face Sheet - don't leave it behind.
+      // The client is already deleted at this point, so a failure here is
+      // logged rather than reported as a failed delete (a retry would only
+      // get "Client not found").
+      try {
+        await IcwaScreening.deleteOne({
+          homeId: user.homeId,
+          clientId: String(req.params.id),
+        });
+      } catch (e) {
+        console.error(
+          `Client ${req.params.id} deleted, but removing its ICWA screening failed:`,
+          e
+        );
       }
       res.json(data);
     })
