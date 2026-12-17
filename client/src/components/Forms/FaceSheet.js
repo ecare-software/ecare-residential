@@ -530,9 +530,7 @@ class FaceSheet extends Component {
                 id="childMeta_typeOfStay"
               >
                 <option>Emergency</option>
-                <option>24 hour</option>
-                <option>14 days</option>
-                <option>30 days</option>
+                <option>Non Emergency</option>
                 <option value={""}>Choose</option>
               </Form.Control>
             </div>
@@ -1074,9 +1072,7 @@ class FaceSheet extends Component {
                 id="childMeta_typeOfStay"
               >
                 <option>Emergency</option>
-                <option>24 hour</option>
-                <option>14 days</option>
-                <option>30 days</option>
+                <option>Non Emergency</option>
                 <option value={""}>Choose</option>
               </Form.Control>
             </div>

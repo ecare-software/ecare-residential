@@ -73,6 +73,9 @@ const TYPED_FIELDS = [
   "documentationReviewed",
 ];
 
+// Options for "Type of Discharge" (stored in the serviceType field).
+const DISCHARGE_TYPES = ["24 hours", "7 days", "14 days", "30 days"];
+
 // The server's code for "this child already has a draft".
 const DRAFT_EXISTS = "DRAFT_EXISTS";
 
@@ -734,6 +737,35 @@ class DischargeSummary extends Component {
     );
   };
 
+  renderSelect = (id, label, options, { md = 4 } = {}) => {
+    const value = this.state[id] || "";
+    // Older records may hold a value that's no longer an option (this field
+    // used to be free text); show it rather than silently displaying another.
+    const legacy = value && !options.includes(value) ? value : null;
+    return (
+      <Col md={md} className="print-column">
+        <div className="form-group logInInputField">
+          <label className="control-label">{label}</label>{" "}
+          <Form.Control
+            as="select"
+            id={id}
+            onChange={this.handleFieldInput}
+            value={value}
+            disabled={this.isDisabled()}
+          >
+            <option value="">Choose...</option>
+            {legacy && <option value={legacy}>{legacy}</option>}
+            {options.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </Form.Control>
+        </div>
+      </Col>
+    );
+  };
+
   renderTextArea = (id, label, placeholder, minRows = 3) => (
     <Row>
       <Col md={12} className="print-column">
@@ -830,7 +862,7 @@ class DischargeSummary extends Component {
         </Row>
         <Row>
           {this.renderTextInput("resourceId", "Resource ID")}
-          {this.renderTextInput("serviceType", "Service Type")}
+          {this.renderSelect("serviceType", "Type of Discharge", DISCHARGE_TYPES)}
           {this.renderTextInput("noticeType", "Notice Type", {
             placeholder: "e.g. 14-day, Emergency",
           })}
