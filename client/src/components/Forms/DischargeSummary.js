@@ -59,6 +59,7 @@ const TYPED_FIELDS = [
   "provider",
   "resourceId",
   "serviceType",
+  "dischargeType",
   "noticeType",
   "dischargeStatus",
   "summaryOfDischarge",
@@ -73,8 +74,21 @@ const TYPED_FIELDS = [
   "documentationReviewed",
 ];
 
-// Options for "Type of Discharge" (stored in the serviceType field).
+// Options for "Type of Discharge". Mirrors DISCHARGE_TYPES in
+// routes/api/dischargeSummary.js.
 const DISCHARGE_TYPES = ["24 hours", "7 days", "14 days", "30 days"];
+
+// For a short while (commit ad61c15) Type of Discharge was saved into
+// serviceType. A serviceType holding one of DISCHARGE_TYPES came from that,
+// so show it as the Type of Discharge rather than as an old Service Type.
+const withDischargeTypeFixed = (fields) => {
+  if (!DISCHARGE_TYPES.includes(fields.serviceType)) return fields;
+  return {
+    ...fields,
+    dischargeType: fields.dischargeType || fields.serviceType,
+    serviceType: "",
+  };
+};
 
 // The server's code for "this child already has a draft".
 const DRAFT_EXISTS = "DRAFT_EXISTS";
@@ -106,6 +120,7 @@ const FORM_FIELDS = [
   "provider",
   "resourceId",
   "serviceType",
+  "dischargeType",
   "noticeType",
   "noticeDate",
   "dischargeStatus",
@@ -173,6 +188,7 @@ class DischargeSummary extends Component {
       provider: "",
       resourceId: "",
       serviceType: "",
+      dischargeType: "",
       noticeType: "",
       noticeDate: localToday(),
       dischargeStatus: "",
@@ -478,7 +494,7 @@ class DischargeSummary extends Component {
   setValues = async () => {
     const formData = this.props.formData;
     await this.setState({
-      ...formData,
+      ...withDischargeTypeFixed(formData),
       loadingClients: false,
     });
 
@@ -539,7 +555,7 @@ class DischargeSummary extends Component {
     // Autosave/submit now update this draft instead of creating another.
     this.autoSaveCreated = true;
     this.setState({
-      ...fields,
+      ...withDischargeTypeFixed(fields),
       _id: draft._id,
       createDate: draft.createDate,
       lastEditDate: draft.lastEditDate,
@@ -711,7 +727,7 @@ class DischargeSummary extends Component {
     return !this.props.valuesSet && !this.state.childSelected;
   };
 
-  renderTextInput = (id, label, { type = "text", placeholder, md = 4 } = {}) => {
+  renderTextInput = (id, label, { type = "text", placeholder, md = 4, readOnly = false } = {}) => {
     const limits = type === "date" ? DATE_LIMITS[id] : null;
     const problem = limits ? this.dateProblemFor(id) : null;
     return (
@@ -727,7 +743,7 @@ class DischargeSummary extends Component {
             placeholder={placeholder}
             min={limits ? EARLIEST_DATE : undefined}
             max={limits ? limits.max() : undefined}
-            disabled={this.isDisabled()}
+            disabled={readOnly || this.isDisabled()}
           />
           {/* Shown here rather than as an autosave error, which would
               repeat every few seconds; autosave waits until it's fixed. */}
@@ -739,9 +755,6 @@ class DischargeSummary extends Component {
 
   renderSelect = (id, label, options, { md = 4 } = {}) => {
     const value = this.state[id] || "";
-    // Older records may hold a value that's no longer an option (this field
-    // used to be free text); show it rather than silently displaying another.
-    const legacy = value && !options.includes(value) ? value : null;
     return (
       <Col md={md} className="print-column">
         <div className="form-group logInInputField">
@@ -754,7 +767,6 @@ class DischargeSummary extends Component {
             disabled={this.isDisabled()}
           >
             <option value="">Choose...</option>
-            {legacy && <option value={legacy}>{legacy}</option>}
             {options.map((option) => (
               <option key={option} value={option}>
                 {option}
@@ -862,12 +874,18 @@ class DischargeSummary extends Component {
         </Row>
         <Row>
           {this.renderTextInput("resourceId", "Resource ID")}
-          {this.renderSelect("serviceType", "Type of Discharge", DISCHARGE_TYPES)}
+          {this.renderSelect("dischargeType", "Type of Discharge", DISCHARGE_TYPES)}
           {this.renderTextInput("noticeType", "Notice Type", {
-            placeholder: "e.g. 14-day, Emergency",
+            placeholder: "e.g. Planned, Emergency",
           })}
         </Row>
-        <Row>{this.renderTextInput("noticeDate", "Notice Date", { type: "date" })}</Row>
+        <Row>
+          {this.renderTextInput("noticeDate", "Notice Date", { type: "date" })}
+          {/* Service Type was replaced by Type of Discharge; summaries
+              written before then keep it, shown read-only. */}
+          {this.state.serviceType &&
+            this.renderTextInput("serviceType", "Service Type", { readOnly: true })}
+        </Row>
 
         {this.renderTextArea(
           "dischargeStatus",
