@@ -27,7 +27,13 @@ const DischargeSummarySchema = new Schema({
   resourceId: {
     type: String,
   },
+  // Replaced by dischargeType; kept read-only for summaries written before
+  // then (not in EDITABLE_FIELDS in routes/api/dischargeSummary.js).
   serviceType: {
+    type: String,
+  },
+  // One of DISCHARGE_TYPES in routes/api/dischargeSummary.js.
+  dischargeType: {
     type: String,
   },
   noticeType: {
