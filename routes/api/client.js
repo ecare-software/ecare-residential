@@ -177,10 +177,42 @@ const validateFaceSheetFields = (req, res, next) => {
   next();
 };
 
+// "Type of Placement" options (mirrors PLACEMENT_TYPES in
+// client/src/components/Forms/FaceSheet.js). Blank is allowed, and so is a
+// client's existing value from before these options (e.g. "24 hour") when
+// it's saved back unchanged - the Face Sheet PUTs its whole state.
+const PLACEMENT_TYPES = ["Emergency", "Non Emergency"];
+
+const validatePlacementType = async (req, res, next) => {
+  const value = req.body.childMeta_typeOfStay;
+  if (value === undefined || value === "" || PLACEMENT_TYPES.includes(value)) {
+    return next();
+  }
+  try {
+    if (req.method === "PUT") {
+      const existing = await Client.findOne(
+        { _id: req.params.id, homeId: req.authUser.homeId },
+        { childMeta_typeOfStay: 1 }
+      );
+      if (existing && existing.childMeta_typeOfStay === value) return next();
+    }
+    return res.status(400).json({
+      success: false,
+      message: `Type of Placement must be one of: ${PLACEMENT_TYPES.join(", ")}.`,
+    });
+  } catch (err) {
+    console.error("Type of Placement check failed:", err);
+    return res
+      .status(500)
+      .json({ success: false, message: "Error checking Type of Placement" });
+  }
+};
+
 router.post(
   "/",
   requireFaceSheetEditAccess,
   validateFaceSheetFields,
+  validatePlacementType,
   (req, res) => {
     const newClient = new Client({
       childMeta_name: req.body.childMeta_name,
@@ -312,6 +344,7 @@ router.put(
   "/:homeId/:id/",
   requireFaceSheetEditAccess,
   validateFaceSheetFields,
+  validatePlacementType,
   (req, res) => {
     const updatedLastEditDate = { ...req.body, lastEditDate: new Date() };
     // Never let a record change which home owns it, nor rewrite its

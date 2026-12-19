@@ -7,6 +7,10 @@ import "../../App.css";
 import Axios from "axios";
 import { canEditFaceSheet } from "../../utils/FaceSheetEditRoles";
 
+// Options for "Type of Placement" (stored in childMeta_typeOfStay). Mirrors
+// PLACEMENT_TYPES in routes/api/client.js.
+const PLACEMENT_TYPES = ["Emergency", "Non Emergency"];
+
 // Whole years from a "YYYY-MM-DD" date of birth to today, or "" if the date
 // is missing, unparseable or in the future. Age is always derived from DOB.
 const ageFromDob = (dob) => {
@@ -185,6 +189,9 @@ class FaceSheet extends Component {
           if (dischargeDateSent) {
             this.loadedDischargeDate = currentState.childMeta_dischargeDate || "";
           }
+          // The server only accepts an old Type of Placement if it's still
+          // the stored value - once it's been changed, stop offering it.
+          this.loadedTypeOfStay = currentState.childMeta_typeOfStay || "";
           window.scrollTo(0, 0);
           this.toggleSuccessAlert();
           setTimeout(this.toggleSuccessAlert, 3000);
@@ -268,6 +275,7 @@ class FaceSheet extends Component {
   setValues = () => {
     // The discharge date as loaded - see submit(): it's only sent if edited.
     this.loadedDischargeDate = this.props.formData.childMeta_dischargeDate || "";
+    this.loadedTypeOfStay = this.props.formData.childMeta_typeOfStay || "";
     const formData = this.props.formData;
     // Recompute rather than trust the stored age, which goes stale on each
     // birthday. Records with no DOB keep whatever age was entered before.
@@ -529,11 +537,22 @@ class FaceSheet extends Component {
                 value={this.state.childMeta_typeOfStay}
                 id="childMeta_typeOfStay"
               >
-                <option>Emergency</option>
-                <option>24 hour</option>
-                <option>14 days</option>
-                <option>30 days</option>
                 <option value={""}>Choose</option>
+                {/* Older records may hold a value that's no longer an option
+                    (e.g. "24 hour"); show it rather than displaying another.
+                    Built from the loaded value, so it stays selectable after
+                    picking something else by mistake. */}
+                {this.loadedTypeOfStay &&
+                  !PLACEMENT_TYPES.includes(this.loadedTypeOfStay) && (
+                    <option value={this.loadedTypeOfStay}>
+                      {this.loadedTypeOfStay}
+                    </option>
+                  )}
+                {PLACEMENT_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
               </Form.Control>
             </div>
             <div className="form-group logInInputField">
@@ -1073,11 +1092,22 @@ class FaceSheet extends Component {
                 value={this.state.childMeta_typeOfStay}
                 id="childMeta_typeOfStay"
               >
-                <option>Emergency</option>
-                <option>24 hour</option>
-                <option>14 days</option>
-                <option>30 days</option>
                 <option value={""}>Choose</option>
+                {/* Older records may hold a value that's no longer an option
+                    (e.g. "24 hour"); show it rather than displaying another.
+                    Built from the loaded value, so it stays selectable after
+                    picking something else by mistake. */}
+                {this.loadedTypeOfStay &&
+                  !PLACEMENT_TYPES.includes(this.loadedTypeOfStay) && (
+                    <option value={this.loadedTypeOfStay}>
+                      {this.loadedTypeOfStay}
+                    </option>
+                  )}
+                {PLACEMENT_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
               </Form.Control>
             </div>
             <div className="form-group logInInputField">
