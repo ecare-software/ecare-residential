@@ -102,6 +102,18 @@ function dateFieldError(fields) {
   return null;
 }
 
+// "Type of Discharge" options (mirrors DISCHARGE_TYPES in
+// client/src/components/Forms/DischargeSummary.js). Blank is allowed.
+const DISCHARGE_TYPES = ["24 hours", "7 days", "14 days", "30 days"];
+
+function dischargeTypeError(fields) {
+  const value = fields.dischargeType;
+  if (value && !DISCHARGE_TYPES.includes(value)) {
+    return `Type of Discharge must be one of: ${DISCHARGE_TYPES.join(", ")}.`;
+  }
+  return null;
+}
+
 // Every field a client may write on create/edit. Anything else in the body
 // (createdBy, homeId, approvedBy*, ...) is ignored, so a field added to the
 // model later can't become silently client-writable.
@@ -112,7 +124,9 @@ const EDITABLE_FIELDS = [
   "personId",
   "provider",
   "resourceId",
-  "serviceType",
+  // serviceType is not here: it was replaced by dischargeType, and older
+  // summaries' values are kept read-only.
+  "dischargeType",
   "noticeType",
   "noticeDate",
   "dischargeStatus",
@@ -294,9 +308,9 @@ router.post("/", async (req, res) => {
       return res.status(400).json(draftExistsBody(client.childMeta_name));
     }
 
-    const invalidDate = dateFieldError(fields);
-    if (invalidDate) {
-      return res.status(400).json({ error: invalidDate });
+    const invalidField = dateFieldError(fields) || dischargeTypeError(fields);
+    if (invalidField) {
+      return res.status(400).json({ error: invalidField });
     }
     if (status === "COMPLETED") {
       const missing = missingRequiredFields(fields, REQUIRED_FIELDS);
@@ -487,9 +501,9 @@ router.put("/:homeId/:formId/", async (req, res) => {
       return res.status(400).json({ error: MISSING_SIGNATURE_ERROR });
     }
 
-    const invalidDate = dateFieldError(updates);
-    if (invalidDate) {
-      return res.status(400).json({ error: invalidDate });
+    const invalidField = dateFieldError(updates) || dischargeTypeError(updates);
+    if (invalidField) {
+      return res.status(400).json({ error: invalidField });
     }
 
     if (effectiveStatus === "COMPLETED" && (isSubmitting || Object.keys(editedFields).length)) {
