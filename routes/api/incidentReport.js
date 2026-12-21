@@ -16,6 +16,8 @@ const { resolveHomeClient } = require("../../utils/formIntegrity");
 const { isAdminUser } = require("../../utils/adminRoles");
 
 const CLIENT_REQUIRED_ERROR = "Please select a client from this home.";
+const NOT_OWNER_ERROR =
+  "This Incident Report can only be edited by the staff member who wrote it (or an administrator).";
 
 router.post("/", async (req, res) => {
   const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.body.homeId);
@@ -313,6 +315,21 @@ router.put("/:homeId/:formId/", async (req, res) => {
   // ever covers those exact top-level key names.
   if (containsMongoOperatorKey(req.body)) {
     return res.status(400).json({ error: MONGO_OPERATOR_ERROR });
+  }
+
+  // Every staff member in the home can VIEW every Incident Report (the
+  // list GETs above are home-scoped only), but only its author or an
+  // admin-level role may edit it - direct care staff get read-only access
+  // to reports written by others.
+  const existingForOwner = await IncidentReport.findOne({
+    _id: req.params.formId,
+    homeId: authUser.homeId,
+  }).select("createdBy");
+  if (!existingForOwner) {
+    return res.status(404).json({ error: "Report not found" });
+  }
+  if (existingForOwner.createdBy !== authUser.email && !isAdminUser(authUser)) {
+    return res.status(403).json({ error: NOT_OWNER_ERROR });
   }
 
   // The record's status AFTER this update is applied - not just

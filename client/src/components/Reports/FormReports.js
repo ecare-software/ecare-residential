@@ -199,6 +199,11 @@ export class FormReports extends Component {
             (formType.witness1Id === this.props.userObj._id ||
               formType.witness2Id === this.props.userObj._id)) ||
           formType.formType == 'Daily Progress Note Two' ||
+          // All staff can view every Incident Report and Serious Incident
+          // Report in their home; the report view is read-only unless they
+          // wrote it or are an admin.
+          formType.formType === 'Incident Report' ||
+          formType.formType === 'Serious Incident Report' ||
           formType.formType === 'Medication Log'
         });
         if (formHasUserArray.length > 0) {

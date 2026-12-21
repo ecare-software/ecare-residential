@@ -359,6 +359,13 @@ class IncidentReport extends Component {
 
 
 
+  // Saved reports are editable only by their author or an admin-level role;
+  // every other staff member gets a read-only view.
+  isReadOnly = () =>
+    !!this.props.valuesSet &&
+    !isAdminUser(this.props.userObj) &&
+    this.props.formData?.createdBy !== this.props.userObj?.email;
+
   setSignature = (userObj) => {
     if (userObj.signature && userObj.signature.length) {
       this.sigCanvas.fromData(userObj.signature);
@@ -1140,6 +1147,14 @@ class IncidentReport extends Component {
           <div className="formTitleDivReport">
             <h4 className="formTitle">Incident Report</h4>
           </div>
+          {this.isReadOnly() && (
+            <p className="text-center text-muted hide-on-print">
+              <i>
+                View only - this report was written by{" "}
+                {this.props.formData.createdByName || "another staff member"}.
+              </i>
+            </p>
+          )}
 
           <div className="formFieldsMobileReport">
             {this.state.loadingClients && this.state.loadingStaff ? (
@@ -1155,6 +1170,14 @@ class IncidentReport extends Component {
                 <p>Loading...</p>
               </div>
             ) : (
+              // Read-only for direct care staff viewing a report someone
+              // else wrote - a disabled fieldset disables every input,
+              // select and textarea inside it. The server enforces the
+              // same rule on PUT (routes/api/incidentReport.js).
+              <fieldset
+                disabled={this.isReadOnly()}
+                style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+              >
               <Container className="print-container">
                 <Row>
                   <Col xs={12}>
@@ -1716,6 +1739,7 @@ class IncidentReport extends Component {
                   </Col>
                 </Row>
               </Container>
+              </fieldset>
             )}
 
             <div className="sigSection"
@@ -1738,7 +1762,7 @@ class IncidentReport extends Component {
               </div>
             </div>
 
-            {!this.props.formData.approved && (
+            {!this.props.formData.approved && !this.isReadOnly() && (
               <>
                 <FormError errorId={this.props.id + "-error"} />
                 <Row style={{ display: "flex", justifyContent: "space-between", paddingRight: "0px", marginLeft: "1px", marginRight: "1px" }}>

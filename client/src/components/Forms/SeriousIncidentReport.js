@@ -364,6 +364,19 @@ class SeriousIncidentReport extends Component {
     clearInterval(interval);
   }
 
+  // Saved reports are editable only by their author or an admin-level role;
+  // every other staff member gets a read-only view. Ownership mirrors the
+  // server's isReportOwner() (routes/api/SeriousIncidentReport.js): the
+  // immutable createdById, falling back to the email on older reports.
+  isReadOnly = () => {
+    if (!this.props.valuesSet || isAdminUser(this.props.userObj)) return false;
+    const report = this.props.formData || {};
+    const isOwner = report.createdById
+      ? report.createdById === String(this.props.userObj?._id)
+      : report.createdBy === this.props.userObj?.email;
+    return !isOwner;
+  };
+
   setValues = async () => {
     const { data: createdUserData } = await GetUserSig(
       this.props.formData.createdBy,
@@ -1138,6 +1151,14 @@ class SeriousIncidentReport extends Component {
           <div className="formTitleDivReport">
             <h2 className="formTitle">Serious Incident Report</h2>
           </div>
+          {this.isReadOnly() && (
+            <p className="text-center text-muted hide-on-print">
+              <i>
+                View only - this report was written by{" "}
+                {this.props.formData.createdByName || "another staff member"}.
+              </i>
+            </p>
+          )}
 
           <div className="formFieldsMobileReport">
             {this.state.loadingClients && this.state.loadingStaff ? (
@@ -1153,6 +1174,14 @@ class SeriousIncidentReport extends Component {
                 <p>Loading...</p>
               </div>
             ) : (
+              // Read-only for direct care staff viewing a report someone
+              // else wrote - a disabled fieldset disables every input,
+              // select and textarea inside it. The server enforces the
+              // same rule on PUT (routes/api/SeriousIncidentReport.js).
+              <fieldset
+                disabled={this.isReadOnly()}
+                style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+              >
               <Container>
                 <div className="form-group logInInputField">
                   <label className="control-label">
@@ -1621,6 +1650,7 @@ class SeriousIncidentReport extends Component {
                 </div>
 
               </Container>
+              </fieldset>
             )}
 
             <div className="sigSection"
@@ -1644,7 +1674,7 @@ class SeriousIncidentReport extends Component {
                 />
               </div>
             </div>
-            {!this.props.formData.approved && (
+            {!this.props.formData.approved && !this.isReadOnly() && (
               <>
                 <FormError errorId={this.props.id + "-error"} />
                 <Row className="save-submit-row">
