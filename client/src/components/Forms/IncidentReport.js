@@ -11,6 +11,7 @@ import { GetUserSig } from "../../utils/GetUserSig";
 import { FormSuccessAlert } from "../../utils/FormSuccessAlert";
 import { FormSavedAlert } from "../../utils/FormSavedAlert";
 import { isAdminUser } from "../../utils/AdminReportingRoles";
+import { isIncidentReportReadOnly } from "../../utils/formVisibility";
 import TextareaAutosize from "react-textarea-autosize";
 import StaffOption from "../../utils/StaffOption.util";
 import { Container, Col, Row } from "react-bootstrap";
@@ -363,8 +364,7 @@ class IncidentReport extends Component {
   // every other staff member gets a read-only view.
   isReadOnly = () =>
     !!this.props.valuesSet &&
-    !isAdminUser(this.props.userObj) &&
-    this.props.formData?.createdBy !== this.props.userObj?.email;
+    isIncidentReportReadOnly(this.props.formData, this.props.userObj);
 
   setSignature = (userObj) => {
     if (userObj.signature && userObj.signature.length) {

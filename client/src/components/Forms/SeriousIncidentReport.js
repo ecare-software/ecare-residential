@@ -11,6 +11,7 @@ import { GetUserSig } from "../../utils/GetUserSig";
 import { FormSuccessAlert } from "../../utils/FormSuccessAlert";
 import { FormSavedAlert } from "../../utils/FormSavedAlert";
 import { isAdminUser } from "../../utils/AdminReportingRoles";
+import { isIncidentReportReadOnly } from "../../utils/formVisibility";
 import TextareaAutosize from "react-textarea-autosize";
 import StaffOption from "../../utils/StaffOption.util";
 import { Container, Col, Row } from "react-bootstrap";
@@ -368,14 +369,9 @@ class SeriousIncidentReport extends Component {
   // every other staff member gets a read-only view. Ownership mirrors the
   // server's isReportOwner() (routes/api/SeriousIncidentReport.js): the
   // immutable createdById, falling back to the email on older reports.
-  isReadOnly = () => {
-    if (!this.props.valuesSet || isAdminUser(this.props.userObj)) return false;
-    const report = this.props.formData || {};
-    const isOwner = report.createdById
-      ? report.createdById === String(this.props.userObj?._id)
-      : report.createdBy === this.props.userObj?.email;
-    return !isOwner;
-  };
+  isReadOnly = () =>
+    !!this.props.valuesSet &&
+    isIncidentReportReadOnly(this.props.formData, this.props.userObj);
 
   setValues = async () => {
     const { data: createdUserData } = await GetUserSig(

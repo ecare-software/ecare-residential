@@ -6,6 +6,7 @@ import ShowFormContainer from "./ShowFormContainer";
 import { Collapse } from "react-bootstrap";
 import ClipLoader from "react-spinners/ClipLoader";
 import { isAdminUser } from "../../utils/AdminReportingRoles";
+import { canViewForm } from "../../utils/formVisibility";
 import Modal from "react-bootstrap/Modal";
 import ModalBody from "react-bootstrap/ModalBody";
 import ModalHeader from "react-bootstrap/ModalHeader";
@@ -187,25 +188,9 @@ export class FormReports extends Component {
     console.log("Mapped data:", data);
     if (!isAdminUser(this.props.userObj)) {
       data = data.reduce((acc, cur) => {
-        const formHasUserArray = cur.filter((formType) => {
-          return formType.createdBy === this.props.userObj.email || 
-          // Staff who submitted (and so signed) a draft someone else started.
-          formType.submittedBy === this.props.userObj.email ||
-          // Medication Destruction records its signers as witnesses, not
-          // submittedBy: witness 1 (whoever submitted - possibly a handed-off
-          // draft they didn't create) needs it for Return to Draft, and
-          // witness 2 needs to find the form they're asked to co-sign.
-          (formType.formType === 'Medication Destruction' &&
-            (formType.witness1Id === this.props.userObj._id ||
-              formType.witness2Id === this.props.userObj._id)) ||
-          formType.formType == 'Daily Progress Note Two' ||
-          // All staff can view every Incident Report and Serious Incident
-          // Report in their home; the report view is read-only unless they
-          // wrote it or are an admin.
-          formType.formType === 'Incident Report' ||
-          formType.formType === 'Serious Incident Report' ||
-          formType.formType === 'Medication Log'
-        });
+        const formHasUserArray = cur.filter((form) =>
+          canViewForm(form, this.props.userObj)
+        );
         if (formHasUserArray.length > 0) {
           acc.push(formHasUserArray);
         }
@@ -337,7 +322,12 @@ export class FormReports extends Component {
         "/api/seriousIncidentReport/" +
         this.props.userObj.homeId +
         "/none/" + fortyFiveDaysAgo + "/none/none/none/none/none/none/none/false"
-      ),
+      ).catch((e) => {
+        // Requires a verified login - fall back to no results rather than
+        // failing the whole request batch.
+        console.log(`Error loading Serious Incident Report - ${e}`);
+        return { data: [] };
+      }),
       Axios.get(
         "/api/restraintReport/" +
         this.props.userObj.homeId +
@@ -534,7 +524,12 @@ export class FormReports extends Component {
         "/api/seriousIncidentReport/" +
         this.props.userObj.homeId +
         "/none/" + fortyFiveDaysAgo + "/none/none/none/none/none/none/none/false"
-      ),
+      ).catch((e) => {
+        // Requires a verified login - fall back to no results rather than
+        // failing the whole request batch.
+        console.log(`Error loading Serious Incident Report - ${e}`);
+        return { data: [] };
+      }),
       Axios.get(
         "/api/restraintReport/" +
         this.props.userObj.homeId +
@@ -852,7 +847,12 @@ export class FormReports extends Component {
               submittedByA +
               "/" +
               approved
-            )
+            ).catch((e) => {
+              // Requires a verified login - fall back to no results rather than
+              // failing the whole request batch.
+              console.log(`Error loading Serious Incident Report - ${e}`);
+              return { data: [] };
+            })
           );
         }
 
@@ -1219,7 +1219,12 @@ export class FormReports extends Component {
           submittedByA +
           "/" +
           approved
-        ),
+        ).catch((e) => {
+          // Requires a verified login - fall back to no results rather than
+          // failing the whole request batch.
+          console.log(`Error loading Serious Incident Report - ${e}`);
+          return { data: [] };
+        }),
         Axios.get(
           "/api/admissionAssessment/" +
           this.props.userObj.homeId +

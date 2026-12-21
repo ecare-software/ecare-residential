@@ -235,8 +235,16 @@ router.get("/status/:homeId/:clientId/:day", async (req, res) => {
   }
 });
 
-router.get("/:homeId", (req, res) => {
-  SeriousIncidentReport.find({ homeId: req.params.homeId })
+// Both list GETs require a verified login and scope to that user's own
+// home - the URL's homeId is only checked against it, never trusted. Every
+// staff member in the home may view every report (editing is limited to the
+// author or an admin - see the PUT below).
+router.get("/:homeId", async (req, res) => {
+  const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
+  if (errorResponse) {
+    return res.status(errorResponse.status).json(errorResponse.body);
+  }
+  SeriousIncidentReport.find({ homeId: authUser.homeId })
     .sort({ createDate: -1 }).setOptions({ allowDiskUse: true })
     .exec()
     .then((IncidentReports) => res.json(IncidentReports))
@@ -251,14 +259,18 @@ router.get(
   "/:ethnicityA" +
   "/:submittedByA" +
   "/:approved",
-  (req, res) => {
+  async (req, res) => {
+    const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
+    if (errorResponse) {
+      return res.status(errorResponse.status).json(errorResponse.body);
+    }
     var findObj = {
-      homeId: req.params.homeId,
+      homeId: authUser.homeId,
     };
-    //search string
+    //search string - escaped: this is a name search, not a caller-supplied regex
     if (req.params.searchString !== "none") {
       findObj.childMeta_name = {
-        $regex: ".*" + req.params.searchString + ".*",
+        $regex: req.params.searchString.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
         $options: "i",
       };
     }
@@ -522,14 +534,31 @@ router.put("/:homeId/:formId/", async (req, res) => {
  }
 });
 
-router.delete("/:homeId/:formId/", (req, res) => {
-  SeriousIncidentReport.deleteOne({ _id: req.params.formId })
-    .then((data) => {
-      res.json(data);
-    })
-    .catch((e) => {
-      console.log(e);
-    });
+// Admin-only and home-scoped, matching the report view, which only shows
+// Delete to admins (ShowFormContainer's showDelete={isAdminRole}).
+router.delete("/:homeId/:formId/", async (req, res) => {
+  try {
+    const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
+    if (errorResponse) {
+      return res.status(errorResponse.status).json(errorResponse.body);
+    }
+    if (!isAdminUser(authUser)) {
+      return res.status(403).json({ error: "Only an administrator can delete a form." });
+    }
+    let data;
+    try {
+      data = await SeriousIncidentReport.deleteOne({ _id: req.params.formId, homeId: authUser.homeId });
+    } catch (e) {
+      data = { deletedCount: 0 }; // malformed id
+    }
+    if (!data.deletedCount) {
+      return res.status(404).json({ error: "Report not found" });
+    }
+    res.json(data);
+  } catch (err) {
+    console.error("Error deleting Serious Incident Report:", err);
+    res.status(500).json({ error: "Failed to delete Serious Incident Report" });
+  }
 });
 
 module.exports = router;
