@@ -86,6 +86,9 @@ export class FormReports extends Component {
   constructor(props) {
     super(props);
     this.state = {
+      // Form types whose list request failed (e.g. an expired login), so the
+      // page can say so instead of presenting them as having no records.
+      loadErrors: [],
       selectedForm: {},
       forms: [],
       selectedUserForm: {},
@@ -170,7 +173,9 @@ export class FormReports extends Component {
   };
 
   flushFormStateData = () => {
+    this.startLoad();
     this.setState({
+      loadErrors: [],
       selectedForm: {},
       forms: [],
       selectedUserForm: {},
@@ -261,6 +266,35 @@ export class FormReports extends Component {
     });
   };
 
+  // Each load (initial fetch, search, form selection) gets a new id, so a
+  // slow request from an earlier load can't report an error into a later
+  // one's results.
+  loadId = 0;
+
+  startLoad = () => {
+    this.loadId += 1;
+  };
+
+  // A list request that failed is shown as no results - so one failure
+  // doesn't sink the whole Axios.all - but is also recorded in
+  // state.loadErrors, so the page warns that this form type couldn't be
+  // loaded rather than implying none were filed. Call it when the request
+  // is made: `.catch(this.loadErrorHandler("Form Name"))`.
+  loadErrorHandler = (formName) => {
+    const loadId = this.loadId;
+    return (e) => {
+      console.log(`Error loading ${formName} - ${e}`);
+      if (loadId === this.loadId) {
+        this.setState((prev) => ({
+          loadErrors: prev.loadErrors.includes(formName)
+            ? prev.loadErrors
+            : [...prev.loadErrors, formName],
+        }));
+      }
+      return { data: [] };
+    };
+  };
+
   // These routes (medication, clothingInventory, roomCheck, searchLog,
   // clientRefusal, medicationDestruction, cssrsScreening, dischargeSummary) require a verified login
   // (unlike the older form routes' list GETs), so a failure here is
@@ -280,10 +314,7 @@ export class FormReports extends Component {
       submittedByA +
       "/" +
       approved
-    ).catch((e) => {
-      console.log(`Error loading ${formName} - ${e}`);
-      return { data: [] };
-    });
+    ).catch(this.loadErrorHandler(formName));
 
   getForms = () => {
     console.log("Fetching all forms for homeId:", this.props.userObj.homeId);
@@ -312,22 +343,12 @@ export class FormReports extends Component {
         "/api/incidentReport/" +
         this.props.userObj.homeId +
         "/none/" + fortyFiveDaysAgo + "/none/none/none/none/none/none/none/false"
-      ).catch((e) => {
-        // Requires a verified login - fall back to no results rather than
-        // failing the whole Axios.all (see getAuthedForms).
-        console.log(`Error loading Incident Report - ${e}`);
-        return { data: [] };
-      }),
+      ).catch(this.loadErrorHandler("Incident Report")),
       Axios.get(
         "/api/seriousIncidentReport/" +
         this.props.userObj.homeId +
         "/none/" + fortyFiveDaysAgo + "/none/none/none/none/none/none/none/false"
-      ).catch((e) => {
-        // Requires a verified login - fall back to no results rather than
-        // failing the whole request batch.
-        console.log(`Error loading Serious Incident Report - ${e}`);
-        return { data: [] };
-      }),
+      ).catch(this.loadErrorHandler("Serious Incident Report")),
       Axios.get(
         "/api/restraintReport/" +
         this.props.userObj.homeId +
@@ -476,7 +497,9 @@ export class FormReports extends Component {
       this.runSearch(searchObj);
       return;
     }
+    this.startLoad();
     this.setState({
+      loadErrors: [],
       selectedForm: {},
       forms: [],
       selectedUserForm: {},
@@ -514,22 +537,12 @@ export class FormReports extends Component {
         "/api/incidentReport/" +
         this.props.userObj.homeId +
         "/none/" + fortyFiveDaysAgo + "/none/none/none/none/none/none/none/false"
-      ).catch((e) => {
-        // Requires a verified login - fall back to no results rather than
-        // failing the whole Axios.all (see getAuthedForms).
-        console.log(`Error loading Incident Report - ${e}`);
-        return { data: [] };
-      }),
+      ).catch(this.loadErrorHandler("Incident Report")),
       Axios.get(
         "/api/seriousIncidentReport/" +
         this.props.userObj.homeId +
         "/none/" + fortyFiveDaysAgo + "/none/none/none/none/none/none/none/false"
-      ).catch((e) => {
-        // Requires a verified login - fall back to no results rather than
-        // failing the whole request batch.
-        console.log(`Error loading Serious Incident Report - ${e}`);
-        return { data: [] };
-      }),
+      ).catch(this.loadErrorHandler("Serious Incident Report")),
       Axios.get(
         "/api/restraintReport/" +
         this.props.userObj.homeId +
@@ -813,12 +826,7 @@ export class FormReports extends Component {
               submittedByA +
               "/" +
               approved
-            ).catch((e) => {
-        // Requires a verified login - fall back to no results rather than
-        // failing the whole Axios.all (see getAuthedForms).
-        console.log(`Error loading Incident Report - ${e}`);
-        return { data: [] };
-      })
+            ).catch(this.loadErrorHandler("Incident Report"))
           );
         }
 
@@ -847,12 +855,7 @@ export class FormReports extends Component {
               submittedByA +
               "/" +
               approved
-            ).catch((e) => {
-              // Requires a verified login - fall back to no results rather than
-              // failing the whole request batch.
-              console.log(`Error loading Serious Incident Report - ${e}`);
-              return { data: [] };
-            })
+            ).catch(this.loadErrorHandler("Serious Incident Report"))
           );
         }
 
@@ -1190,12 +1193,7 @@ export class FormReports extends Component {
           submittedByA +
           "/" +
           approved
-        ).catch((e) => {
-        // Requires a verified login - fall back to no results rather than
-        // failing the whole Axios.all (see getAuthedForms).
-        console.log(`Error loading Incident Report - ${e}`);
-        return { data: [] };
-      }),
+        ).catch(this.loadErrorHandler("Incident Report")),
         Axios.get(
           "/api/seriousIncidentReport/" +
           this.props.userObj.homeId +
@@ -1219,12 +1217,7 @@ export class FormReports extends Component {
           submittedByA +
           "/" +
           approved
-        ).catch((e) => {
-          // Requires a verified login - fall back to no results rather than
-          // failing the whole request batch.
-          console.log(`Error loading Serious Incident Report - ${e}`);
-          return { data: [] };
-        }),
+        ).catch(this.loadErrorHandler("Serious Incident Report")),
         Axios.get(
           "/api/admissionAssessment/" +
           this.props.userObj.homeId +
@@ -1569,6 +1562,13 @@ export class FormReports extends Component {
           </div>
         </div>
         <div className='reportBtnsMobile'></div>
+        {this.state.loadErrors.length > 0 && (
+          <div className='alert alert-warning hide-on-print' role='alert' style={{ margin: "10px 50px" }}>
+            <strong>Some reports couldn't be loaded:</strong>{" "}
+            {this.state.loadErrors.join(", ")}. The list below may be
+            missing these forms. Try logging out and back in, then reload.
+          </div>
+        )}
         <Collapse in={this.state.doShowFilters === true} timeout={10000}>
           <div className='row' style={{ padding: "10px 0px" }}>
             <SearchContainer

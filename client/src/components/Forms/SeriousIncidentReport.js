@@ -374,6 +374,9 @@ class SeriousIncidentReport extends Component {
     isIncidentReportReadOnly(this.props.formData, this.props.userObj);
 
   setValues = async () => {
+    // Freeze the pad before the author's signature loads (and even if that
+    // request fails), not just after.
+    if (this.sigCanvas) this.sigCanvas.off();
     const { data: createdUserData } = await GetUserSig(
       this.props.formData.createdBy,
       this.props.userObj.homeId
@@ -1653,7 +1656,10 @@ class SeriousIncidentReport extends Component {
               style={{ display: this.state.status === 'IN PROGRESS' ? 'none' : 'block' }}
             >
               <label className="control-label">Signature</label>{" "}
-              <div id='sigCanvasDiv'>
+              {/* Display only: this stamps the author's saved profile
+                  signature and is never read back, so no viewer - author,
+                  admin, or read-only staff - can draw on it. */}
+              <div id='sigCanvasDiv' style={{ pointerEvents: "none" }}>
                 <SignatureCanvas
                   ref={(ref) => {
                     this.sigCanvas = ref;

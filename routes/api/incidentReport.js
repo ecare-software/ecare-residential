@@ -14,6 +14,9 @@ const {
 const { applyCreateDateEdit } = require("../../utils/applyCreateDateEdit");
 const { resolveHomeClient } = require("../../utils/formIntegrity");
 const { isAdminUser } = require("../../utils/adminRoles");
+const { catchAsyncErrors } = require("../../utils/catchAsyncErrors");
+const { findOrNullOnBadId } = require("../../utils/findOrNullOnBadId");
+const { isReportOwner, backfillCreatedById } = require("../../utils/formOwnership");
 
 const CLIENT_REQUIRED_ERROR = "Please select a client from this home.";
 const NOT_OWNER_ERROR =
@@ -98,6 +101,7 @@ router.post("/", async (req, res) => {
     follow_up_results: req.body.follow_up_results,
 
     createdBy: authUser.email,
+    createdById: String(authUser._id),
 
     createdByName: `${authUser.firstName} ${authUser.lastName}`,
 
@@ -126,7 +130,7 @@ router.post("/", async (req, res) => {
 
 // Both list GETs require a verified login and scope to that user's own
 // home - the URL's homeId is only checked against it, never trusted.
-router.get("/:homeId", async (req, res) => {
+router.get("/:homeId", catchAsyncErrors("Incident Reports", async (req, res) => {
   const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
   if (errorResponse) {
     return res.status(errorResponse.status).json(errorResponse.body);
@@ -136,7 +140,7 @@ router.get("/:homeId", async (req, res) => {
     .exec()
     .then((IncidentReports) => res.json(IncidentReports))
     .catch((err) => res.status(404).json({ success: false }));
-});
+}));
 
 router.get(
   "/:homeId/:searchString" +
@@ -146,7 +150,7 @@ router.get(
   "/:ethnicityA" +
   "/:submittedByA" +
   "/:approved",
-  async (req, res) => {
+  catchAsyncErrors("Incident Reports", async (req, res) => {
     const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
     if (errorResponse) {
       return res.status(errorResponse.status).json(errorResponse.body);
@@ -292,7 +296,7 @@ router.get(
       .exec()
       .then((incidentReports) => res.json(incidentReports))
       .catch((err) => res.status(404).json({ success: err }));
-  }
+  })
 );
 
 router.put("/:homeId/:formId/", async (req, res) => {
@@ -317,18 +321,26 @@ router.put("/:homeId/:formId/", async (req, res) => {
     return res.status(400).json({ error: MONGO_OPERATOR_ERROR });
   }
 
+  // One read of the stored record, reused by every check below (owner,
+  // status, child, createDate) so they all see the same version of it.
+  // A malformed :formId is a report that doesn't exist (404), not a server
+  // error.
+  const existing = await findOrNullOnBadId(
+    IncidentReport.findOne({
+      _id: req.params.formId,
+      homeId: authUser.homeId,
+    }).select("createdBy createdById status clientId createDate originalCreateDate")
+  );
+  if (!existing) {
+    return res.status(404).json({ error: "Report not found" });
+  }
+
   // Every staff member in the home can VIEW every Incident Report (the
   // list GETs above are home-scoped only), but only its author or an
   // admin-level role may edit it - direct care staff get read-only access
   // to reports written by others.
-  const existingForOwner = await IncidentReport.findOne({
-    _id: req.params.formId,
-    homeId: authUser.homeId,
-  }).select("createdBy");
-  if (!existingForOwner) {
-    return res.status(404).json({ error: "Report not found" });
-  }
-  if (existingForOwner.createdBy !== authUser.email && !isAdminUser(authUser)) {
+  const callerIsOwner = isReportOwner(existing, authUser);
+  if (!callerIsOwner && !isAdminUser(authUser)) {
     return res.status(403).json({ error: NOT_OWNER_ERROR });
   }
 
@@ -339,11 +351,7 @@ router.put("/:homeId/:formId/", async (req, res) => {
   // the signature check while still modifying the record's other fields.
   let effectiveStatus = req.body.status;
   if (effectiveStatus === undefined) {
-    const existing = await IncidentReport.findOne({
-      _id: req.params.formId,
-      homeId: authUser.homeId,
-    }).select("status");
-    effectiveStatus = existing?.status;
+    effectiveStatus = existing.status;
   }
 
   if (effectiveStatus === "COMPLETED" && !hasValidSignature(authUser)) {
@@ -360,11 +368,7 @@ router.put("/:homeId/:formId/", async (req, res) => {
   const requestedClientId = updatedLastEditDate.clientId;
   delete updatedLastEditDate.clientId;
   if (requestedClientId !== undefined) {
-    const existingClient = await IncidentReport.findOne({
-      _id: req.params.formId,
-      homeId: authUser.homeId,
-    }).select("clientId");
-    if (existingClient && requestedClientId !== (existingClient.clientId || "")) {
+    if (requestedClientId !== (existing.clientId || "")) {
       const client = await resolveHomeClient(authUser, requestedClientId);
       if (!client) {
         return res.status(400).json({ error: CLIENT_REQUIRED_ERROR });
@@ -379,7 +383,11 @@ router.put("/:homeId/:formId/", async (req, res) => {
   // (createDate) backdate/postdate the creation audit trail. Mirrors
   // routes/api/client.js's identical strip on its Face Sheet update.
   delete updatedLastEditDate.createdBy;
+  delete updatedLastEditDate.createdById;
   delete updatedLastEditDate.createdByName;
+  // Backfill a legacy (pre-createdById) report's owner id while its email
+  // match still holds - only from the owner's own save, never an admin's.
+  backfillCreatedById(updatedLastEditDate, existing, authUser, callerIsOwner);
   delete updatedLastEditDate.homeId;
   // originalCreateDate/createDateEditedBy/createDateEditedAt are always
   // server-computed by applyCreateDateEdit below, never taken from the
@@ -388,10 +396,7 @@ router.put("/:homeId/:formId/", async (req, res) => {
   delete updatedLastEditDate.createDateEditedBy;
   delete updatedLastEditDate.createDateEditedAt;
   if (updatedLastEditDate.createDate !== undefined) {
-    const existingForCreateDate = await IncidentReport.findOne(
-      { _id: req.params.formId, homeId: authUser.homeId }
-    ).select("createDate originalCreateDate");
-    const createDateError = applyCreateDateEdit(updatedLastEditDate, authUser, existingForCreateDate);
+    const createDateError = applyCreateDateEdit(updatedLastEditDate, authUser, existing);
     if (createDateError) {
       return res.status(400).json({ error: createDateError });
     }

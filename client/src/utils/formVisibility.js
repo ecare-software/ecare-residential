@@ -32,7 +32,7 @@ export const canViewForm = (form, userObj) => {
 // for this user: everyone but its author and admin-level roles. Ownership
 // mirrors the server (routes/api/SeriousIncidentReport.js isReportOwner):
 // the immutable createdById when the report has one, else the author's
-// email. Incident Reports have no createdById, so they always use email.
+// email (older reports have no createdById).
 export const isIncidentReportReadOnly = (report, userObj) => {
   if (isAdminUser(userObj)) return false;
   const r = report || {};

@@ -100,6 +100,16 @@ describe.each(FORMS)("%s report view", (name, Form, ownerFields) => {
     expect(queryByText(/View only/)).toBeNull();
   });
 
+  test.each([["the author", "alice"], ["an admin", "sue"], ["other staff", "bob"]])(
+    "the signature can't be drawn on by %s",
+    async (label, who) => {
+      const { container } = await renderReport(
+        Form, reportBy(USERS.alice, { ...ownerFields, status: "COMPLETED" }), USERS[who]
+      );
+      expect(container.querySelector("#sigCanvasDiv")).toHaveStyle("pointer-events: none");
+    }
+  );
+
   test("a print of a read-only report still shows its text", async () => {
     const { getAllByText } = await renderReport(
       Form, reportBy(USERS.alice, { ...ownerFields, status: "COMPLETED" }), USERS.bob
@@ -109,11 +119,22 @@ describe.each(FORMS)("%s report view", (name, Form, ownerFields) => {
   });
 });
 
-test("Serious Incident Report stays editable by its author after their email changes", async () => {
+describe.each([
+  ["Incident Report", IncidentReport],
+  ["Serious Incident Report", SeriousIncidentReport],
+])("%s after its author's email changes", (name, Form) => {
   const report = reportBy(USERS.alice, {
     createdById: "u-alice",
     createdBy: "alice.old@home1.test",
   });
-  const { field } = await renderReport(SeriousIncidentReport, report, USERS.alice);
-  expect(field).not.toBeDisabled();
+
+  test("stays editable by its author", async () => {
+    const { field } = await renderReport(Form, report, USERS.alice);
+    expect(field).not.toBeDisabled();
+  });
+
+  test("stays read-only for other direct care staff", async () => {
+    const { field } = await renderReport(Form, report, USERS.bob);
+    expect(field).toBeDisabled();
+  });
 });
