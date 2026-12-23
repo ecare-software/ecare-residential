@@ -11,6 +11,7 @@ import { GetUserSig } from "../../utils/GetUserSig";
 import { FormSuccessAlert } from "../../utils/FormSuccessAlert";
 import { FormSavedAlert } from "../../utils/FormSavedAlert";
 import { isAdminUser } from "../../utils/AdminReportingRoles";
+import { isIncidentReportReadOnly } from "../../utils/formVisibility";
 import TextareaAutosize from "react-textarea-autosize";
 import StaffOption from "../../utils/StaffOption.util";
 import { Container, Col, Row } from "react-bootstrap";
@@ -359,6 +360,12 @@ class IncidentReport extends Component {
 
 
 
+  // Saved reports are editable only by their author or an admin-level role;
+  // every other staff member gets a read-only view.
+  isReadOnly = () =>
+    !!this.props.valuesSet &&
+    isIncidentReportReadOnly(this.props.formData, this.props.userObj);
+
   setSignature = (userObj) => {
     if (userObj.signature && userObj.signature.length) {
       this.sigCanvas.fromData(userObj.signature);
@@ -366,6 +373,9 @@ class IncidentReport extends Component {
   };
 
   setValues = async () => {
+    // Freeze the pad before the author's signature loads (and even if that
+    // request fails), not just after.
+    if (this.sigCanvas) this.sigCanvas.off();
     const { data: createdUserData } = await GetUserSig(
       this.props.formData.createdBy, this.props.userObj.homeId
     );
@@ -1140,6 +1150,14 @@ class IncidentReport extends Component {
           <div className="formTitleDivReport">
             <h4 className="formTitle">Incident Report</h4>
           </div>
+          {this.isReadOnly() && (
+            <p className="text-center text-muted hide-on-print">
+              <i>
+                View only - this report was written by{" "}
+                {this.props.formData.createdByName || "another staff member"}.
+              </i>
+            </p>
+          )}
 
           <div className="formFieldsMobileReport">
             {this.state.loadingClients && this.state.loadingStaff ? (
@@ -1155,6 +1173,14 @@ class IncidentReport extends Component {
                 <p>Loading...</p>
               </div>
             ) : (
+              // Read-only for direct care staff viewing a report someone
+              // else wrote - a disabled fieldset disables every input,
+              // select and textarea inside it. The server enforces the
+              // same rule on PUT (routes/api/incidentReport.js).
+              <fieldset
+                disabled={this.isReadOnly()}
+                style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+              >
               <Container className="print-container">
                 <Row>
                   <Col xs={12}>
@@ -1716,13 +1742,17 @@ class IncidentReport extends Component {
                   </Col>
                 </Row>
               </Container>
+              </fieldset>
             )}
 
             <div className="sigSection"
               style={{ display: this.state.status === 'IN PROGRESS' ? 'none' : 'block' }}
             >
               <label className="control-label">Signature</label>{" "}
-              <div id='sigCanvasDiv'>
+              {/* Display only: this stamps the author's saved profile
+                  signature and is never read back, so no viewer - author,
+                  admin, or read-only staff - can draw on it. */}
+              <div id='sigCanvasDiv' style={{ pointerEvents: "none" }}>
                 <SignatureCanvas
                   ref={(ref) => {
                     this.sigCanvas = ref;
@@ -1738,7 +1768,7 @@ class IncidentReport extends Component {
               </div>
             </div>
 
-            {!this.props.formData.approved && (
+            {!this.props.formData.approved && !this.isReadOnly() && (
               <>
                 <FormError errorId={this.props.id + "-error"} />
                 <Row style={{ display: "flex", justifyContent: "space-between", paddingRight: "0px", marginLeft: "1px", marginRight: "1px" }}>

@@ -14,29 +14,18 @@ const {
 } = require("../../utils/rejectMongoOperators");
 const { applyCreateDateEdit } = require("../../utils/applyCreateDateEdit");
 const { isAdminUser } = require("../../utils/adminRoles");
+const { catchAsyncErrors } = require("../../utils/catchAsyncErrors");
+const { findOrNullOnBadId } = require("../../utils/findOrNullOnBadId");
 
 const SHIFTS = ["shift1", "shift2", "shift3"];
 
-// Ownership keys on createdById (the author's immutable user _id), not
-// createdBy (their email, which an admin can change via /api/users/:id -
-// keying on it would orphan a user's reports the moment their email
-// changed). Reports saved before createdById existed have none, so those
-// fall back to the email; the owner's next save backfills createdById (see
-// the PUT handler) so they stop depending on it.
-function ownerQuery(authUser) {
-  return {
-    $or: [
-      { createdById: String(authUser._id) },
-      { createdById: { $in: [null, ""] }, createdBy: authUser.email },
-    ],
-  };
-}
-
-function isReportOwner(report, authUser) {
-  return report.createdById
-    ? report.createdById === String(authUser._id)
-    : report.createdBy === authUser.email;
-}
+// Ownership keys on the author's immutable createdById, falling back to
+// their email on older reports - see utils/formOwnership.js.
+const {
+  ownerQuery,
+  isReportOwner,
+  backfillCreatedById,
+} = require("../../utils/formOwnership");
 
 const NOT_OWNER_ERROR =
   "This Serious Incident Report can only be edited by the staff member who started it (or an administrator). Please file your own report.";
@@ -235,13 +224,21 @@ router.get("/status/:homeId/:clientId/:day", async (req, res) => {
   }
 });
 
-router.get("/:homeId", (req, res) => {
-  SeriousIncidentReport.find({ homeId: req.params.homeId })
+// Both list GETs require a verified login and scope to that user's own
+// home - the URL's homeId is only checked against it, never trusted. Every
+// staff member in the home may view every report (editing is limited to the
+// author or an admin - see the PUT below).
+router.get("/:homeId", catchAsyncErrors("Serious Incident Reports", async (req, res) => {
+  const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
+  if (errorResponse) {
+    return res.status(errorResponse.status).json(errorResponse.body);
+  }
+  SeriousIncidentReport.find({ homeId: authUser.homeId })
     .sort({ createDate: -1 }).setOptions({ allowDiskUse: true })
     .exec()
     .then((IncidentReports) => res.json(IncidentReports))
     .catch((err) => res.status(404).json({ success: false }));
-});
+}));
 
 router.get(
   "/:homeId/:searchString" +
@@ -251,14 +248,18 @@ router.get(
   "/:ethnicityA" +
   "/:submittedByA" +
   "/:approved",
-  (req, res) => {
+  catchAsyncErrors("Serious Incident Reports", async (req, res) => {
+    const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
+    if (errorResponse) {
+      return res.status(errorResponse.status).json(errorResponse.body);
+    }
     var findObj = {
-      homeId: req.params.homeId,
+      homeId: authUser.homeId,
     };
-    //search string
+    //search string - escaped: this is a name search, not a caller-supplied regex
     if (req.params.searchString !== "none") {
       findObj.childMeta_name = {
-        $regex: ".*" + req.params.searchString + ".*",
+        $regex: req.params.searchString.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
         $options: "i",
       };
     }
@@ -393,7 +394,7 @@ router.get(
       .exec()
       .then((seriousIncidentReports) => res.json(seriousIncidentReports))
       .catch((err) => res.status(404).json({ success: err }));
-  }
+  })
 );
 
 router.put("/:homeId/:formId/", async (req, res) => {
@@ -423,10 +424,14 @@ router.put("/:homeId/:formId/", async (req, res) => {
   // `req.body.status === "COMPLETED"` would let a PUT that omits status
   // entirely (leaving an already-COMPLETED record COMPLETED) slip past
   // the signature check while still modifying the record's other fields.
-  const existing = await SeriousIncidentReport.findOne({
-    _id: req.params.formId,
-    homeId: authUser.homeId,
-  }).select("status createdBy createdById");
+  // A malformed :formId is a report that doesn't exist (404), not a server
+  // error.
+  const existing = await findOrNullOnBadId(
+    SeriousIncidentReport.findOne({
+      _id: req.params.formId,
+      homeId: authUser.homeId,
+    }).select("status createdBy createdById")
+  );
   if (!existing) {
     return res.status(404).json({ error: "Report not found" });
   }
@@ -465,9 +470,7 @@ router.put("/:homeId/:formId/", async (req, res) => {
   delete updatedLastEditDate.createdByName;
   // Backfill a legacy (pre-createdById) report's owner id while its email
   // match still holds - only from the owner's own save, never an admin's.
-  if (callerIsOwner && !existing.createdById) {
-    updatedLastEditDate.createdById = String(authUser._id);
-  }
+  backfillCreatedById(updatedLastEditDate, existing, authUser, callerIsOwner);
   delete updatedLastEditDate.homeId;
   // shift is fixed at creation too - re-labelling a report as another
   // shift's would let one report satisfy several shifts.
@@ -522,14 +525,31 @@ router.put("/:homeId/:formId/", async (req, res) => {
  }
 });
 
-router.delete("/:homeId/:formId/", (req, res) => {
-  SeriousIncidentReport.deleteOne({ _id: req.params.formId })
-    .then((data) => {
-      res.json(data);
-    })
-    .catch((e) => {
-      console.log(e);
-    });
+// Admin-only and home-scoped, matching the report view, which only shows
+// Delete to admins (ShowFormContainer's showDelete={isAdminRole}).
+router.delete("/:homeId/:formId/", async (req, res) => {
+  try {
+    const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
+    if (errorResponse) {
+      return res.status(errorResponse.status).json(errorResponse.body);
+    }
+    if (!isAdminUser(authUser)) {
+      return res.status(403).json({ error: "Only an administrator can delete a form." });
+    }
+    let data;
+    try {
+      data = await SeriousIncidentReport.deleteOne({ _id: req.params.formId, homeId: authUser.homeId });
+    } catch (e) {
+      data = { deletedCount: 0 }; // malformed id
+    }
+    if (!data.deletedCount) {
+      return res.status(404).json({ error: "Report not found" });
+    }
+    res.json(data);
+  } catch (err) {
+    console.error("Error deleting Serious Incident Report:", err);
+    res.status(500).json({ error: "Failed to delete Serious Incident Report" });
+  }
 });
 
 module.exports = router;

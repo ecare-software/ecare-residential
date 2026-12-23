@@ -93,6 +93,13 @@ const IncidentReportSchema = new Schema({
     type: String,
     required: false,
   },
+  // The author's User._id, as a string. Unlike createdBy (their email,
+  // which an admin can change), this never changes, so it's what ownership
+  // checks key on. Absent on reports created before it was added - those
+  // fall back to matching createdBy (see utils/formOwnership.js).
+  createdById: {
+    type: String,
+  },
   createdByName: {
     type: String,
     required: false,

@@ -6,6 +6,7 @@ import ShowFormContainer from "./ShowFormContainer";
 import { Collapse } from "react-bootstrap";
 import ClipLoader from "react-spinners/ClipLoader";
 import { isAdminUser } from "../../utils/AdminReportingRoles";
+import { canViewForm } from "../../utils/formVisibility";
 import Modal from "react-bootstrap/Modal";
 import ModalBody from "react-bootstrap/ModalBody";
 import ModalHeader from "react-bootstrap/ModalHeader";
@@ -85,6 +86,9 @@ export class FormReports extends Component {
   constructor(props) {
     super(props);
     this.state = {
+      // Form types whose list request failed (e.g. an expired login), so the
+      // page can say so instead of presenting them as having no records.
+      loadErrors: [],
       selectedForm: {},
       forms: [],
       selectedUserForm: {},
@@ -169,7 +173,9 @@ export class FormReports extends Component {
   };
 
   flushFormStateData = () => {
+    this.startLoad();
     this.setState({
+      loadErrors: [],
       selectedForm: {},
       forms: [],
       selectedUserForm: {},
@@ -187,20 +193,9 @@ export class FormReports extends Component {
     console.log("Mapped data:", data);
     if (!isAdminUser(this.props.userObj)) {
       data = data.reduce((acc, cur) => {
-        const formHasUserArray = cur.filter((formType) => {
-          return formType.createdBy === this.props.userObj.email || 
-          // Staff who submitted (and so signed) a draft someone else started.
-          formType.submittedBy === this.props.userObj.email ||
-          // Medication Destruction records its signers as witnesses, not
-          // submittedBy: witness 1 (whoever submitted - possibly a handed-off
-          // draft they didn't create) needs it for Return to Draft, and
-          // witness 2 needs to find the form they're asked to co-sign.
-          (formType.formType === 'Medication Destruction' &&
-            (formType.witness1Id === this.props.userObj._id ||
-              formType.witness2Id === this.props.userObj._id)) ||
-          formType.formType == 'Daily Progress Note Two' ||
-          formType.formType === 'Medication Log'
-        });
+        const formHasUserArray = cur.filter((form) =>
+          canViewForm(form, this.props.userObj)
+        );
         if (formHasUserArray.length > 0) {
           acc.push(formHasUserArray);
         }
@@ -271,6 +266,35 @@ export class FormReports extends Component {
     });
   };
 
+  // Each load (initial fetch, search, form selection) gets a new id, so a
+  // slow request from an earlier load can't report an error into a later
+  // one's results.
+  loadId = 0;
+
+  startLoad = () => {
+    this.loadId += 1;
+  };
+
+  // A list request that failed is shown as no results - so one failure
+  // doesn't sink the whole Axios.all - but is also recorded in
+  // state.loadErrors, so the page warns that this form type couldn't be
+  // loaded rather than implying none were filed. Call it when the request
+  // is made: `.catch(this.loadErrorHandler("Form Name"))`.
+  loadErrorHandler = (formName) => {
+    const loadId = this.loadId;
+    return (e) => {
+      console.log(`Error loading ${formName} - ${e}`);
+      if (loadId === this.loadId) {
+        this.setState((prev) => ({
+          loadErrors: prev.loadErrors.includes(formName)
+            ? prev.loadErrors
+            : [...prev.loadErrors, formName],
+        }));
+      }
+      return { data: [] };
+    };
+  };
+
   // These routes (medication, clothingInventory, roomCheck, searchLog,
   // clientRefusal, medicationDestruction, cssrsScreening, dischargeSummary) require a verified login
   // (unlike the older form routes' list GETs), so a failure here is
@@ -290,10 +314,7 @@ export class FormReports extends Component {
       submittedByA +
       "/" +
       approved
-    ).catch((e) => {
-      console.log(`Error loading ${formName} - ${e}`);
-      return { data: [] };
-    });
+    ).catch(this.loadErrorHandler(formName));
 
   getForms = () => {
     console.log("Fetching all forms for homeId:", this.props.userObj.homeId);
@@ -322,17 +343,12 @@ export class FormReports extends Component {
         "/api/incidentReport/" +
         this.props.userObj.homeId +
         "/none/" + fortyFiveDaysAgo + "/none/none/none/none/none/none/none/false"
-      ).catch((e) => {
-        // Requires a verified login - fall back to no results rather than
-        // failing the whole Axios.all (see getAuthedForms).
-        console.log(`Error loading Incident Report - ${e}`);
-        return { data: [] };
-      }),
+      ).catch(this.loadErrorHandler("Incident Report")),
       Axios.get(
         "/api/seriousIncidentReport/" +
         this.props.userObj.homeId +
         "/none/" + fortyFiveDaysAgo + "/none/none/none/none/none/none/none/false"
-      ),
+      ).catch(this.loadErrorHandler("Serious Incident Report")),
       Axios.get(
         "/api/restraintReport/" +
         this.props.userObj.homeId +
@@ -481,7 +497,9 @@ export class FormReports extends Component {
       this.runSearch(searchObj);
       return;
     }
+    this.startLoad();
     this.setState({
+      loadErrors: [],
       selectedForm: {},
       forms: [],
       selectedUserForm: {},
@@ -519,17 +537,12 @@ export class FormReports extends Component {
         "/api/incidentReport/" +
         this.props.userObj.homeId +
         "/none/" + fortyFiveDaysAgo + "/none/none/none/none/none/none/none/false"
-      ).catch((e) => {
-        // Requires a verified login - fall back to no results rather than
-        // failing the whole Axios.all (see getAuthedForms).
-        console.log(`Error loading Incident Report - ${e}`);
-        return { data: [] };
-      }),
+      ).catch(this.loadErrorHandler("Incident Report")),
       Axios.get(
         "/api/seriousIncidentReport/" +
         this.props.userObj.homeId +
         "/none/" + fortyFiveDaysAgo + "/none/none/none/none/none/none/none/false"
-      ),
+      ).catch(this.loadErrorHandler("Serious Incident Report")),
       Axios.get(
         "/api/restraintReport/" +
         this.props.userObj.homeId +
@@ -813,12 +826,7 @@ export class FormReports extends Component {
               submittedByA +
               "/" +
               approved
-            ).catch((e) => {
-        // Requires a verified login - fall back to no results rather than
-        // failing the whole Axios.all (see getAuthedForms).
-        console.log(`Error loading Incident Report - ${e}`);
-        return { data: [] };
-      })
+            ).catch(this.loadErrorHandler("Incident Report"))
           );
         }
 
@@ -847,7 +855,7 @@ export class FormReports extends Component {
               submittedByA +
               "/" +
               approved
-            )
+            ).catch(this.loadErrorHandler("Serious Incident Report"))
           );
         }
 
@@ -1185,12 +1193,7 @@ export class FormReports extends Component {
           submittedByA +
           "/" +
           approved
-        ).catch((e) => {
-        // Requires a verified login - fall back to no results rather than
-        // failing the whole Axios.all (see getAuthedForms).
-        console.log(`Error loading Incident Report - ${e}`);
-        return { data: [] };
-      }),
+        ).catch(this.loadErrorHandler("Incident Report")),
         Axios.get(
           "/api/seriousIncidentReport/" +
           this.props.userObj.homeId +
@@ -1214,7 +1217,7 @@ export class FormReports extends Component {
           submittedByA +
           "/" +
           approved
-        ),
+        ).catch(this.loadErrorHandler("Serious Incident Report")),
         Axios.get(
           "/api/admissionAssessment/" +
           this.props.userObj.homeId +
@@ -1559,6 +1562,13 @@ export class FormReports extends Component {
           </div>
         </div>
         <div className='reportBtnsMobile'></div>
+        {this.state.loadErrors.length > 0 && (
+          <div className='alert alert-warning hide-on-print' role='alert' style={{ margin: "10px 50px" }}>
+            <strong>Some reports couldn't be loaded:</strong>{" "}
+            {this.state.loadErrors.join(", ")}. The list below may be
+            missing these forms. Try logging out and back in, then reload.
+          </div>
+        )}
         <Collapse in={this.state.doShowFilters === true} timeout={10000}>
           <div className='row' style={{ padding: "10px 0px" }}>
             <SearchContainer
