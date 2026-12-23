@@ -30,6 +30,8 @@ const http = require("http");
 const express = require("express");
 const cookieParser = require("cookie-parser");
 
+process.env.AUTH_TOKEN_SECRET = require("crypto").randomBytes(32).toString("hex");
+
 const User = require("../../models/User");
 const Client = require("../../models/Client");
 const IncidentReport = require("../../models/IncidentReport");
