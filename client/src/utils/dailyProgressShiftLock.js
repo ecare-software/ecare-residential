@@ -27,17 +27,14 @@ export const joinShiftNames = (indexes) => {
 
 // After a save: the shifts whose saved signature isn't the one this form
 // sent, so someone else signed them after the form was opened. The server
-// keeps a signed shift's signature, and for non-admins its entries, whatever
-// the form sent. Returns a message to show, or "" when there's nothing to say.
-export const signedElsewhereNotice = (sentSignatures, savedSignatureSection, userObj) => {
+// keeps such a shift's signature and entries whatever the form sent, admins
+// included (utils/dailyProgressShiftLock.js). Returns a message to show, or ""
+// when there's nothing to say.
+export const signedElsewhereNotice = (sentSignatures, savedSignatureSection) => {
   const sent = Array.isArray(sentSignatures) ? sentSignatures : [];
   const saved = savedSignatureSection?.signatures || [];
   const shifts = signedShiftIndexes(savedSignatureSection).filter((i) => sent[i] !== saved[i]);
   if (shifts.length === 0) return "";
-  const names = joinShiftNames(shifts);
   const plural = shifts.length > 1;
-  if (isAdminUser(userObj)) {
-    return `The ${names} ${plural ? "shifts were" : "shift was"} signed by someone else while you had this form open, so ${plural ? "those signatures were" : "that signature was"} kept.`;
-  }
-  return `The ${names} ${plural ? "shifts were" : "shift was"} signed by someone else while you had this form open, so your changes to ${plural ? "those shifts" : "that shift"} were not saved. The form now shows what was saved.`;
+  return `The ${joinShiftNames(shifts)} ${plural ? "shifts were" : "shift was"} signed by someone else while you had this form open, so your changes to ${plural ? "those shifts" : "that shift"} were not saved. The form now shows what was saved.`;
 };

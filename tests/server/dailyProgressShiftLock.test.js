@@ -123,7 +123,8 @@ describe("Daily Progress Two signed-shift lock (route)", () => {
   });
 
   test("an admin-level role can still change a signed shift's entries", async () => {
-    const res = await call("PUT", URL_, { as: "sue", body: fullSave() });
+    // Their form was opened after AM signed, so it sends AM's signature back.
+    const res = await call("PUT", URL_, { as: "sue", body: fullSave({ signatureSection: storedReport().signatureSection }) });
     assert.equal(res.status, 200);
     const doc = stored();
     assert.equal(doc.shiftSummary.shift1, "rewritten");
@@ -538,15 +539,110 @@ describe("Daily Progress Two completion needs the AM and PM signatures", () => {
     assert.equal(res.status, 400);
   });
 
-  test("a save that leaves status out of a COMPLETED report still needs both signatures", async () => {
-    reports.docs = [storedReport({ status: "COMPLETED" })]; // AM signed only
-    const res = await call("PUT", URL_, { as: "sue", body: { shiftSummary: { shift1: "x", shift2: "", shift3: "" } } });
+  test("a report already COMPLETED with only AM signed can still be approved and saved", async () => {
+    reports.docs = [storedReport({ status: "COMPLETED" })]; // AM signed only (the old rule)
+    // The approval PUT sends only approval fields.
+    let res = await call("PUT", URL_, { as: "sue", body: { approved: true, approvedBy: "sue@home1.test", approvedByName: "Sue S" } });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(stored().approved, true);
+    // Staff resubmitting it (Submit sends status COMPLETED) aren't blocked either.
+    res = await call("PUT", URL_, { as: "bob", body: fullSave({ status: "COMPLETED" }) });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(stored().status, "COMPLETED");
+  });
+
+  test("a report already COMPLETED still needs at least one signature", async () => {
+    reports.docs = [storedReport({ status: "COMPLETED", signatureSection: section(null, null, null) })];
+    const res = await call("PUT", URL_, { as: "sue", body: { approved: true } });
     assert.equal(res.status, 400);
+  });
+
+  test("a report moving to COMPLETED with only AM signed is still refused", async () => {
+    reports.docs = [storedReport()]; // IN_PROGRESS, AM signed
+    const res = await call("PUT", URL_, { as: "bob", body: fullSave({ status: "COMPLETED" }) });
+    assert.equal(res.status, 400);
+    assert.equal(stored().status, "IN_PROGRESS");
   });
 
   test("drafts can still be saved with signatures missing", async () => {
     reports.docs = [storedReport({ signatureSection: section(null, null, null) })];
     const res = await call("PUT", URL_, { as: "bob", body: fullSave({ status: "IN_PROGRESS" }) });
     assert.equal(res.status, 200);
+  });
+});
+
+describe("Daily Progress Two: stale admin forms, child, depth and timeline", () => {
+  const test = seeded(() => {
+    reports.calls = { findOne: [], find: [], updateOne: [], deleteOne: [] };
+    reports.docs = [storedReport()];
+  });
+  // What a form opened before AM was signed sends back: no AM signature.
+  const staleSignatures = { signatures: ["", "", ""], initials: ["", "", ""], titles: ["", "", ""], selectedShifts: ["", "", ""] };
+
+  test("an admin's form opened before a shift was signed doesn't overwrite that shift", async () => {
+    const res = await call("PUT", URL_, {
+      as: "sue",
+      body: fullSave({
+        signatureSection: staleSignatures,
+        shiftSummary: { shift1: "", shift2: "admin PM note", shift3: "" },
+        timeline: [{ timeLabel: "9:00PM", shift1: "", shift2: "SS", shift3: "" }],
+      }),
+    });
+    assert.equal(res.status, 200);
+    const doc = stored();
+    assert.equal(doc.shiftSummary.shift1, "AM summary");
+    assert.equal(doc.levelOfPrecaution.visuals.shift1, true);
+    assert.deepEqual(doc.timeline.map((e) => [e.timeLabel, e.shift1]), [["9:00PM", "AA"], ["9:15PM", "AA"]]);
+    assert.equal(doc.shiftSummary.shift2, "admin PM note", "the admin's other edits are saved");
+    assert.equal(doc.signatureSection.signatures[0], SIG_IMG);
+  });
+
+  test("an admin's save that sends no signatures can still change a signed shift", async () => {
+    await call("PUT", URL_, { as: "sue", body: { shiftSummary: { shift1: "fixed", shift2: "", shift3: "" } } });
+    assert.equal(stored().shiftSummary.shift1, "fixed");
+  });
+
+  test("once a shift is signed, direct care staff can't move the report to another child", async () => {
+    await call("PUT", URL_, {
+      as: "bob",
+      body: fullSave({ child: { childId: "c2", name: "Kid Two" }, childMeta_name: "Kid Two" }),
+    });
+    assert.deepEqual(stored().child, { childId: "c1", name: "Kid One" });
+    assert.notEqual(stored().childMeta_name, "Kid Two");
+  });
+
+  test("an admin can still correct the child", async () => {
+    await call("PUT", URL_, {
+      as: "sue",
+      body: fullSave({ signatureSection: storedReport().signatureSection, child: { childId: "c2", name: "Kid Two" }, childMeta_name: "Kid Two" }),
+    });
+    assert.equal(stored().child.childId, "c2");
+    assert.equal(stored().childMeta_name, "Kid Two");
+  });
+
+  test("before any shift is signed, the child can still be changed", async () => {
+    reports.docs = [storedReport({ signatureSection: staleSignatures })];
+    await call("PUT", URL_, { as: "bob", body: fullSave({ child: { childId: "c2", name: "Kid Two" } }) });
+    assert.equal(stored().child.childId, "c2");
+  });
+
+  test("a dotted key nested deeper than the check looks is rejected, not let through", async () => {
+    let deep = { "a.b": 1 };
+    for (let i = 0; i < 25; i += 1) deep = { x: deep };
+    const res = await call("PUT", URL_, { as: "bob", body: { clothingDescription: deep } });
+    assert.equal(res.status, 400);
+  });
+
+  test("a left-out timeline row whose locked value is empty is restored in place", () => {
+    const existing = storedReport({
+      timeline: [
+        { timeLabel: "7:00AM", shift1: "AA" },
+        { timeLabel: "7:15AM", shift1: "" },
+        { timeLabel: "7:30AM", shift1: "AA" },
+      ],
+    });
+    const updates = { timeline: [{ timeLabel: "7:00AM" }, { timeLabel: "7:30AM" }] };
+    applySignedShiftLock(updates, existing, false);
+    assert.deepEqual(updates.timeline.map((e) => [e.timeLabel, e.shift1]), [["7:00AM", "AA"], ["7:15AM", ""], ["7:30AM", "AA"]]);
   });
 });

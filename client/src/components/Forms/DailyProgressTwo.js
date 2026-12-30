@@ -1064,8 +1064,7 @@ const DailyProgressTwo = ({ valuesSet, formData: propFormData, userObj: propUser
         loadSections(updatedReport);
         lockNotice = signedElsewhereNotice(
           payload.signatureSection.signatures,
-          updatedReport.signatureSection,
-          effectiveUserObj
+          updatedReport.signatureSection
         );
 
         // If doUpdateFormDates is provided (from ShowFormContainer), call it

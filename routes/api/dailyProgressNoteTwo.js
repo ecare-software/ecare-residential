@@ -79,6 +79,15 @@ function hasRequiredShiftSignatures(signatureSection) {
   return REQUIRED_SIGNATURE_SLOTS.every((idx) => resolveAmPmSignature(signatureSection, idx).valid);
 }
 
+// The rule before the AM+PM requirement: any one of the report's shifts
+// signed. Still applied to a report that was already COMPLETED before this
+// save - older reports were completed under it, and re-checking them against
+// the new rule would block every later save, approvals included.
+function hasAnyShiftSignature(signatureSection, shiftCount) {
+  const slots = Number(shiftCount) === 2 ? [0, 1] : [0, 1, 2];
+  return slots.some((idx) => resolveAmPmSignature(signatureSection, idx).valid);
+}
+
 // Backfills any inferred (legacy) selectedShifts into a signatureSection
 // before it's persisted, so a record that gets re-saved converges to
 // having the field explicitly populated and no longer needs the
@@ -105,6 +114,8 @@ function healLegacySelectedShifts(signatureSection) {
 
 const MISSING_SIGNATURES_ERROR =
   "The AM and PM shifts must both be signed (with initials, title, and shift) before this report can be marked COMPLETED.";
+const LEGACY_MISSING_SIGNATURES_ERROR =
+  "At least one shift signature (with initials, title, and shift) is required on a COMPLETED report.";
 
 // router.use((req, res, next) => {
 //   res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
@@ -388,7 +399,15 @@ function buildDailyReportUpdate(body, existingDoc, authUser) {
         ? updates.signatureSection
         : existingDoc?.signatureSection;
 
-    if (!hasRequiredShiftSignatures(signatureSection)) {
+    // AM+PM only gates a report becoming COMPLETED; one that already was
+    // keeps the rule it was completed under.
+    if (existingDoc.status === "COMPLETED") {
+      const effectiveShiftCount =
+        updates.shiftCount !== undefined ? updates.shiftCount : existingDoc.shiftCount;
+      if (!hasAnyShiftSignature(signatureSection, effectiveShiftCount)) {
+        return { error: LEGACY_MISSING_SIGNATURES_ERROR };
+      }
+    } else if (!hasRequiredShiftSignatures(signatureSection)) {
       return { error: MISSING_SIGNATURES_ERROR };
     }
 

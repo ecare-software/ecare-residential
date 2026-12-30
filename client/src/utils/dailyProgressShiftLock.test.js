@@ -32,19 +32,16 @@ describe("signedElsewhereNotice", () => {
   const OTHER = "data:image/png;base64," + "B".repeat(200);
 
   test("is empty when the saved signatures are the ones sent", () => {
-    expect(signedElsewhereNotice([SIG, "", ""], { signatures: [SIG, "", ""] }, staff)).toBe("");
-    expect(signedElsewhereNotice(["", "", ""], { signatures: ["", "", ""] }, staff)).toBe("");
+    expect(signedElsewhereNotice([SIG, "", ""], { signatures: [SIG, "", ""] })).toBe("");
+    expect(signedElsewhereNotice(["", "", ""], { signatures: ["", "", ""] })).toBe("");
   });
 
-  test("names shifts signed by someone else, for direct care staff", () => {
-    expect(signedElsewhereNotice(["", "", ""], { signatures: [SIG, OTHER, ""] }, staff)).toBe(
+  test("names shifts signed by someone else", () => {
+    expect(signedElsewhereNotice(["", "", ""], { signatures: [SIG, OTHER, ""] })).toBe(
       "The AM and PM shifts were signed by someone else while you had this form open, so your changes to those shifts were not saved. The form now shows what was saved."
     );
-  });
-
-  test("tells admins only that the signature was kept", () => {
-    expect(signedElsewhereNotice(["", OTHER, ""], { signatures: ["", SIG, ""] }, supervisor)).toBe(
-      "The PM shift was signed by someone else while you had this form open, so that signature was kept."
+    expect(signedElsewhereNotice(["", OTHER, ""], { signatures: ["", SIG, ""] })).toBe(
+      "The PM shift was signed by someone else while you had this form open, so your changes to that shift were not saved. The form now shows what was saved."
     );
   });
 });

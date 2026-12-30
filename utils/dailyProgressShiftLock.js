@@ -3,8 +3,9 @@
 //
 // - The shift's data (every section's shift1/shift2/shift3 value, its shift
 //   summary, and its timeline column) can only be changed by an admin-level
-//   role. For everyone else the stored values are kept, whatever the request
-//   sends.
+//   role, and only from a form opened after the shift was signed. Otherwise
+//   the stored values are kept, whatever the request sends.
+// - For non-admins the report's child stays as stored too.
 // - The signature itself (signature image, initials, title and shift for
 //   that slot) is kept for everyone, admins included - the form never lets
 //   anyone clear or replace a saved signature (DailyProgressTwo.js), and this
@@ -86,7 +87,7 @@ function pinShiftInTimeline(incoming, stored, shift) {
   });
   const labelOf = (e) => (isPlainObject(e) ? e.timeLabel : undefined);
   storedList.forEach((entry, storedIdx) => {
-    if (!isPlainObject(entry) || !entry[shift]) return;
+    if (!isPlainObject(entry) || entry[shift] === undefined) return;
     if (result.some((e) => labelOf(e) === entry.timeLabel)) return;
     // Insert before the first later stored entry that's in the result.
     const laterLabels = new Set(storedList.slice(storedIdx + 1).map(labelOf));
@@ -108,6 +109,21 @@ function pinSignatureSlot(incomingSection, storedSection, idx) {
   });
 }
 
+// The signed shifts whose signature the request doesn't carry: the sender's
+// form was opened before that shift was signed (the form sends a saved
+// signature back unchanged - DailyProgressTwo.js), so its values for the
+// shift are stale. Only judged when the request sends signatures at all; the
+// client's signedElsewhereNotice uses the same test.
+function shiftsSignedSinceLoad(updates, existing, locked) {
+  const sent = updates.signatureSection?.signatures;
+  if (!Array.isArray(sent)) return [];
+  const stored = existing.signatureSection?.signatures || [];
+  return locked.filter((shift) => {
+    const idx = SHIFTS.indexOf(shift);
+    return sent[idx] !== stored[idx];
+  });
+}
+
 // Applies the lock to an update (the request body, already copied) in place.
 // `existing` is the stored report as a plain object; `isAdmin` says whether
 // the caller may change signed shifts' data.
@@ -115,6 +131,9 @@ function applySignedShiftLock(updates, existing, isAdmin) {
   if (!existing) return updates;
   const locked = signedShifts(existing.signatureSection);
   if (locked.length === 0) return updates;
+
+  // Worked out before the signatures are pinned below.
+  const signedSinceLoad = shiftsSignedSinceLoad(updates, existing, locked);
 
   // Saved signatures: kept for everyone. A signatureSection sent as null or
   // some other non-object would otherwise wipe them.
@@ -127,10 +146,11 @@ function applySignedShiftLock(updates, existing, isAdmin) {
     });
   }
 
-  if (isAdmin) return updates;
-
-  // Signed shifts' data: kept for everyone but admins.
-  locked.forEach((shift) => {
+  // Signed shifts' data is kept for everyone but admins. For admins too,
+  // a shift signed after their form was opened is kept: they never saw what
+  // its signer entered, so their values for it would overwrite it blindly.
+  const pinned = isAdmin ? signedSinceLoad : locked;
+  pinned.forEach((shift) => {
     PER_SHIFT_SECTIONS.forEach((section) => {
       if (updates[section] === undefined) return;
       // A section sent as null or some other non-object would otherwise
@@ -143,6 +163,15 @@ function applySignedShiftLock(updates, existing, isAdmin) {
     if (updates.timeline !== undefined) {
       updates.timeline = pinShiftInTimeline(updates.timeline, existing.timeline, shift);
     }
+  });
+
+  if (isAdmin) return updates;
+
+  // The signed notes stay filed under the child they were written for.
+  ["child", "childMeta_name"].forEach((field) => {
+    if (updates[field] === undefined) return;
+    if (existing[field] === undefined) delete updates[field];
+    else updates[field] = existing[field];
   });
 
   // Hiding the NOC column would hide a signed NOC shift's entries.

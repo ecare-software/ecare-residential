@@ -33,8 +33,11 @@ function containsMongoOperatorKey(obj) {
 // a route that guards whole top-level sections (for example the signed-shift
 // lock in utils/dailyProgressShiftLock.js) never sees it. No form field name
 // contains a dot, so any such key, at any depth, is rejected.
+// Nesting deeper than any form uses is treated as containing one (rejected),
+// so the depth limit can't be used to slip a dotted key past.
 function containsDottedKey(value, depth = 0) {
-  if (depth > 20 || value === null || typeof value !== "object") return false;
+  if (value === null || typeof value !== "object") return false;
+  if (depth > 20) return true;
   if (Array.isArray(value)) return value.some((v) => containsDottedKey(v, depth + 1));
   return Object.keys(value).some(
     (key) => key.includes(".") || containsDottedKey(value[key], depth + 1)
