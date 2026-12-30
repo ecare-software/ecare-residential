@@ -269,3 +269,195 @@ describe("applySignedShiftLock (unit)", () => {
     assert.equal(body.shiftSummary.shift1, "rewritten");
   });
 });
+
+describe("Daily Progress Two signed-shift lock: requests that try to get round it", () => {
+  const test = seeded(() => {
+    reports.calls = { findOne: [], find: [], updateOne: [], deleteOne: [] };
+    reports.docs = [storedReport()];
+  });
+
+  test("dotted keys are rejected, so they can't set a signed shift's value or signature directly", async () => {
+    for (const body of [
+      { "shiftSummary.shift1": "rewritten" },
+      { "signatureSection.signatures.0": "" },
+      { levelOfPrecaution: { "visuals.shift1": false } },
+      { timeline: [{ "x.y": 1 }] },
+    ]) {
+      const res = await call("PUT", URL_, { as: "bob", body });
+      assert.equal(res.status, 400, JSON.stringify(body));
+    }
+    assert.equal(reports.calls.updateOne.length, 0);
+    assert.equal(stored().shiftSummary.shift1, "AM summary");
+    assert.equal(stored().signatureSection.signatures[0], SIG_IMG);
+  });
+
+  test("a section sent as null keeps the signed shift's values", async () => {
+    const res = await call("PUT", URL_, {
+      as: "bob",
+      body: { shiftSummary: null, timeline: null, dailyIntake: "nope" },
+    });
+    assert.equal(res.status, 200);
+    const doc = stored();
+    assert.equal(doc.shiftSummary.shift1, "AM summary");
+    assert.deepEqual(doc.timeline.map((e) => e.shift1), ["AA", "AA"]);
+    assert.equal(doc.dailyIntake.breakfast.shift1, "Yes");
+  });
+
+  test("a row sent as null keeps the signed shift's values", async () => {
+    await call("PUT", URL_, {
+      as: "bob",
+      body: { levelOfPrecaution: { visuals: null, staffInitials: "x" } },
+    });
+    const doc = stored();
+    assert.equal(doc.levelOfPrecaution.visuals.shift1, true);
+    assert.equal(doc.levelOfPrecaution.staffInitials.shift1, "AA");
+  });
+
+  test("a signatureSection sent as null keeps saved signatures, admins included", async () => {
+    for (const who of ["bob", "sue"]) {
+      await call("PUT", URL_, { as: who, body: { signatureSection: null } });
+      assert.equal(stored().signatureSection.signatures[0], SIG_IMG, who);
+      assert.equal(stored().signatureSection.initials[0], "AA", who);
+    }
+  });
+
+  test("an admin can still clear a signed shift's section", async () => {
+    await call("PUT", URL_, { as: "sue", body: { shiftSummary: null } });
+    assert.equal(stored().shiftSummary, null);
+  });
+
+  test("a save that read the report before another save signed it doesn't wipe that signature", async () => {
+    const original = DailyReport.findOneAndUpdate;
+    let raced = false;
+    DailyReport.findOneAndUpdate = (filter, update, opts) => {
+      if (!raced) {
+        // PM's signature lands between this save's read and its write.
+        raced = true;
+        const doc = stored();
+        doc.signatureSection = {
+          ...doc.signatureSection,
+          signatures: [SIG_IMG, OTHER_IMG, ""],
+          initials: ["AA", "BB", ""],
+        };
+        doc.shiftSummary = { ...doc.shiftSummary, shift2: "PM summary" };
+        doc.lastEditDate = new Date().toISOString();
+      }
+      return original(filter, update, opts);
+    };
+    try {
+      const res = await call("PUT", URL_, { as: "bob", body: fullSave({ shiftSummary: { shift1: "", shift2: "stale", shift3: "" } }) });
+      assert.equal(res.status, 200);
+    } finally {
+      DailyReport.findOneAndUpdate = original;
+    }
+    const doc = stored();
+    assert.equal(doc.signatureSection.signatures[1], OTHER_IMG);
+    assert.equal(doc.signatureSection.initials[1], "BB");
+    assert.equal(doc.shiftSummary.shift2, "PM summary");
+    assert.equal(reports.calls.findOne.length, 2, "re-read after the conflict");
+  });
+
+  test("a report that keeps changing during a save returns 409 and writes nothing", async () => {
+    const original = DailyReport.findOneAndUpdate;
+    DailyReport.findOneAndUpdate = (filter, update, opts) => {
+      stored().lastEditDate = new Date(Date.now() + Math.random() * 1e6).toISOString();
+      return original(filter, update, opts);
+    };
+    try {
+      const res = await call("PUT", URL_, { as: "bob", body: fullSave() });
+      assert.equal(res.status, 409);
+    } finally {
+      DailyReport.findOneAndUpdate = original;
+    }
+    assert.equal(stored().shiftSummary.shift2, "");
+  });
+
+  test("a save reads the report once, createDate included", async () => {
+    await call("PUT", URL_, {
+      as: "bob",
+      body: fullSave({ createDate: "2026-12-01T10:00:00.000Z" }),
+    });
+    assert.equal(reports.calls.findOne.length, 1);
+  });
+
+  test("an admin's createDate change still records the original date", async () => {
+    reports.docs = [storedReport({ createDate: "2026-12-02T10:00:00.000Z" })];
+    const res = await call("PUT", URL_, {
+      as: "sue",
+      body: fullSave({ createDate: "2026-12-01T10:00:00.000Z" }),
+    });
+    assert.equal(res.status, 200);
+    const doc = stored();
+    assert.equal(new Date(doc.createDate).toISOString(), "2026-12-01T10:00:00.000Z");
+    assert.equal(new Date(doc.originalCreateDate).toISOString(), "2026-12-02T10:00:00.000Z");
+  });
+});
+
+describe("pinShiftInTimeline order (unit)", () => {
+  const test = seeded(() => {});
+
+  test("restored timeline rows go back in their stored position", () => {
+    const existing = storedReport({
+      timeline: [
+        { timeLabel: "7:00AM", shift1: "AA" },
+        { timeLabel: "7:15AM", shift1: "AA" },
+        { timeLabel: "7:30AM", shift1: "AA" },
+        { timeLabel: "7:45AM", shift1: "AA" },
+      ],
+    });
+    const updates = {
+      timeline: [
+        { timeLabel: "7:15AM", shift2: "BB" },
+        { timeLabel: "7:45AM", shift2: "BB" },
+      ],
+    };
+    applySignedShiftLock(updates, existing, false);
+    assert.deepEqual(
+      updates.timeline.map((e) => e.timeLabel),
+      ["7:00AM", "7:15AM", "7:30AM", "7:45AM"]
+    );
+    assert.deepEqual(updates.timeline.map((e) => e.shift1), ["AA", "AA", "AA", "AA"]);
+    assert.equal(updates.timeline[1].shift2, "BB");
+  });
+});
+
+describe("Daily Progress Two delete", () => {
+  const test = seeded(() => {
+    reports.calls = { findOne: [], find: [], updateOne: [], deleteOne: [] };
+    reports.docs = [storedReport()];
+  });
+
+  test("requires login", async () => {
+    const res = await call("DELETE", "/api/dailyProgressNoteTwo/home1/dp-1/");
+    assert.equal(res.status, 401);
+    assert.equal(reports.docs.length, 1);
+    assert.equal(reports.calls.deleteOne.length, 0);
+  });
+
+  test("direct care staff can't delete, the author included", async () => {
+    for (const who of ["bob", "alice"]) {
+      const res = await call("DELETE", "/api/dailyProgressNoteTwo/home1/dp-1/", { as: who });
+      assert.equal(res.status, 403, who);
+    }
+    assert.equal(reports.docs.length, 1);
+    assert.equal(reports.calls.deleteOne.length, 0);
+  });
+
+  test("an admin-level role of the report's home can delete it", async () => {
+    const res = await call("DELETE", "/api/dailyProgressNoteTwo/home1/dp-1/", { as: "sue" });
+    assert.equal(res.status, 200);
+    assert.equal(reports.docs.length, 0);
+  });
+
+  test("another home's admin can't delete it, even naming their own home", async () => {
+    assert.equal((await call("DELETE", "/api/dailyProgressNoteTwo/home1/dp-1/", { as: "adminElsewhere" })).status, 403);
+    const res = await call("DELETE", "/api/dailyProgressNoteTwo/home2/dp-1/", { as: "adminElsewhere" });
+    assert.equal(res.body.deletedCount, 0);
+    assert.equal(reports.docs.length, 1);
+  });
+
+  test("a malformed id returns 404", async () => {
+    const res = await call("DELETE", "/api/dailyProgressNoteTwo/home1/not-an-id/", { as: "sue" });
+    assert.equal(res.status, 404);
+  });
+});

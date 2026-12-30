@@ -28,6 +28,8 @@ const seeded = (seed) => (name, fn) =>
 // In-memory fake for the slice of the Mongoose query API these routes use.
 
 function valueMatches(actual, cond) {
+  // As in MongoDB, null matches a missing field too.
+  if (cond === null) return actual == null;
   if (cond instanceof RegExp) return cond.test(actual ?? "");
   if (cond && typeof cond === "object" && !Array.isArray(cond) && !(cond instanceof Date)) {
     return Object.entries(cond).every(([op, v]) => {
@@ -100,6 +102,9 @@ function installFakeModel(Model) {
   };
   Model.deleteOne = (filter) => {
     fake.calls.deleteOne.push(filter);
+    if (filter._id === "not-an-id") {
+      return Promise.reject(Object.assign(new Error("Cast to ObjectId failed"), { name: "CastError" }));
+    }
     const i = fake.docs.findIndex((d) => docMatches(d, filter));
     if (i >= 0) fake.docs.splice(i, 1);
     return Promise.resolve({ deletedCount: i >= 0 ? 1 : 0, n: i >= 0 ? 1 : 0, ok: 1 });

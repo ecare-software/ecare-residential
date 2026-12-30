@@ -7,6 +7,7 @@ const {
 } = require("../../utils/requireUserSignature");
 const {
   containsMongoOperatorKey,
+  containsDottedKey,
   MONGO_OPERATOR_ERROR,
 } = require("../../utils/rejectMongoOperators");
 const { applyCreateDateEdit } = require("../../utils/applyCreateDateEdit");
@@ -332,6 +333,99 @@ router.get("/report/:reportId", async (req, res) => {
 });
 
 
+// Builds the update for one Daily Progress Note Two save from the request
+// body and the report as currently stored. Returns { updates }, or { error }
+// with a 400 message.
+function buildDailyReportUpdate(body, existingDoc, authUser) {
+  let effectiveStatus = body.status;
+  if (effectiveStatus === undefined) {
+    effectiveStatus = existingDoc.status;
+  }
+
+  const updates = { ...body, lastEditDate: new Date() };
+  // Once a shift is signed its entries are locked: only an admin-level
+  // role can change them, and nobody can change the saved signature
+  // itself. Locked values are kept from the stored report rather than
+  // the request rejected - see utils/dailyProgressShiftLock.js.
+  applySignedShiftLock(updates, existingDoc, isAdminUser(authUser));
+  // createdBy/createdByName/homeId/createDate are set once at creation
+  // and must stay immutable - strip them from every edit regardless of
+  // what the request body claims, rather than letting an edit silently
+  // reassign who the original author was, move the record into another
+  // tenant, or backdate/postdate the creation audit trail.
+  // completedShiftCount (below) is the same kind of field, so it's
+  // stripped here too and only ever set explicitly in the COMPLETED
+  // branch.
+  delete updates.createdBy;
+  delete updates.createdByName;
+  delete updates.homeId;
+  delete updates.completedShiftCount;
+  // originalCreateDate/createDateEditedBy/createDateEditedAt are always
+  // server-computed by applyCreateDateEdit below, never taken from the
+  // request body.
+  delete updates.originalCreateDate;
+  delete updates.createDateEditedBy;
+  delete updates.createDateEditedAt;
+  // applyCreateDateEdit only reads createDate and originalCreateDate,
+  // which the stored report already has.
+  const createDateError = applyCreateDateEdit(updates, authUser, existingDoc);
+  if (createDateError) return { error: createDateError };
+
+  // Self-heal legacy selectedShifts (see the comment on
+  // healLegacySelectedShifts above) whenever this save is touching
+  // signatureSection at all, so the record converges to having the
+  // field explicitly populated rather than relying on the positional
+  // fallback forever.
+  if (updates.signatureSection) {
+    updates.signatureSection = healLegacySelectedShifts(updates.signatureSection);
+  }
+
+  if (effectiveStatus === "COMPLETED") {
+    // The client always sends signatureSection alongside status, but
+    // fall back to what's already persisted in case a caller updates
+    // status without resending it. Checked as it will actually be saved
+    // (after the signed-shift lock above).
+    const signatureSection =
+      updates.signatureSection !== undefined
+        ? updates.signatureSection
+        : existingDoc?.signatureSection;
+
+    // The shift count this report will have once this update applies: the
+    // requested one if sent (shiftCount is live/editable), else the persisted one.
+    const effectiveShiftCount =
+      updates.shiftCount !== undefined ? updates.shiftCount : existingDoc?.shiftCount;
+
+    if (!hasAtLeastOneShiftSignature(signatureSection, effectiveShiftCount)) {
+      return { error: MISSING_SIGNATURES_ERROR };
+    }
+
+    // completedShiftCount is set once, the first time a report becomes
+    // COMPLETED, and never changed again afterward - unlike shiftCount,
+    // which stays live/editable (e.g. adding a 3rd shift to an
+    // already-completed 2-shift report; see DailyProgressTwo.js's
+    // isNewlyRevealedShift, which depends on this staying put). If it's
+    // already persisted, keep that historical value; otherwise backfill
+    // it from the PERSISTED shiftCount (existingDoc, as of before this
+    // update), not the requested/live one in req.body/updates. For a
+    // legacy COMPLETED report that predates this field, the persisted
+    // shiftCount is what it actually was at the time it was originally
+    // completed - using the incoming shiftCount instead would let a
+    // request that flips such a report from 2 to 3 shifts (to open up
+    // the newly-added NOC signature) immediately persist
+    // completedShiftCount=3, which locks that very NOC shift before its
+    // signature was ever entered. The live shiftCount field itself
+    // still gets the requested value as normal, via the ...req.body
+    // spread above - this only changes what's captured as historical.
+    if (existingDoc?.completedShiftCount != null) {
+      updates.completedShiftCount = existingDoc.completedShiftCount;
+    } else {
+      const historicalShiftCount = existingDoc?.shiftCount;
+      updates.completedShiftCount = historicalShiftCount === 2 ? 2 : 3;
+    }
+  }
+  return { updates };
+}
+
 // UPDATE DAILY REPORT
 // PUT route to update a report by homeId and reportId
 router.put("/:homeId/:reportId", async (req, res) => {
@@ -352,7 +446,10 @@ router.put("/:homeId/:reportId", async (req, res) => {
     // effective $set and applies it verbatim, bypassing the
     // createdBy/createdByName/homeId/createDate strip below, which only
     // ever covers those exact top-level key names.
-    if (containsMongoOperatorKey(req.body)) {
+    // A dotted key ({ "shiftSummary.shift1": ... }) would set one nested
+    // path directly, past the signed-shift lock below, which works on whole
+    // sections.
+    if (containsMongoOperatorKey(req.body) || containsDottedKey(req.body)) {
       return res.status(400).json({ error: MONGO_OPERATOR_ERROR });
     }
 
@@ -371,119 +468,47 @@ router.put("/:homeId/:reportId", async (req, res) => {
     // The whole stored report is read once, up front: the signed-shift lock
     // below needs every section of it, and the status/shift-count checks
     // reuse it. A malformed :reportId is a report that doesn't exist.
-    const existingDoc = await findOrNullOnBadId(
-      DailyReport.findOne({
-        _id: req.params.reportId,
-        homeId: authUser.homeId,
-      }).lean()
-    );
-    if (!existingDoc) {
-      return res.status(404).json({ error: "Report not found" });
-    }
-    let effectiveStatus = req.body.status;
-    if (effectiveStatus === undefined) {
-      effectiveStatus = existingDoc.status;
-    }
-
-    const updates = { ...req.body, lastEditDate: new Date() };
-    // Once a shift is signed its entries are locked: only an admin-level
-    // role can change them, and nobody can change the saved signature
-    // itself. Locked values are kept from the stored report rather than
-    // the request rejected - see utils/dailyProgressShiftLock.js.
-    applySignedShiftLock(updates, existingDoc, isAdminUser(authUser));
-    // createdBy/createdByName/homeId/createDate are set once at creation
-    // and must stay immutable - strip them from every edit regardless of
-    // what the request body claims, rather than letting an edit silently
-    // reassign who the original author was, move the record into another
-    // tenant, or backdate/postdate the creation audit trail.
-    // completedShiftCount (below) is the same kind of field, so it's
-    // stripped here too and only ever set explicitly in the COMPLETED
-    // branch.
-    delete updates.createdBy;
-    delete updates.createdByName;
-    delete updates.homeId;
-    delete updates.completedShiftCount;
-    // originalCreateDate/createDateEditedBy/createDateEditedAt are always
-    // server-computed by applyCreateDateEdit below, never taken from the
-    // request body.
-    delete updates.originalCreateDate;
-    delete updates.createDateEditedBy;
-    delete updates.createDateEditedAt;
-    if (updates.createDate !== undefined) {
-      const existingForCreateDate = await DailyReport.findOne(
-        { _id: req.params.reportId, homeId: authUser.homeId }
-      ).select("createDate originalCreateDate");
-      const createDateError = applyCreateDateEdit(updates, authUser, existingForCreateDate);
-      if (createDateError) {
-        return res.status(400).json({ error: createDateError });
+    //
+    // The save is conditional on the report being unchanged since it was
+    // read (its lastEditDate, which every save sets): otherwise a save
+    // racing one that adds a signature could, having read the report before
+    // that signature existed, write an empty slot over it. If the report did
+    // change in between, it's read again and the update rebuilt.
+    let updatedReport = null;
+    for (let attempt = 0; attempt < 3 && !updatedReport; attempt += 1) {
+      const existingDoc = await findOrNullOnBadId(
+        DailyReport.findOne({
+          _id: req.params.reportId,
+          homeId: authUser.homeId,
+        }).lean()
+      );
+      if (!existingDoc) {
+        return res.status(404).json({ error: "Report not found" });
       }
-    }
-
-    // Self-heal legacy selectedShifts (see the comment on
-    // healLegacySelectedShifts above) whenever this save is touching
-    // signatureSection at all, so the record converges to having the
-    // field explicitly populated rather than relying on the positional
-    // fallback forever.
-    if (updates.signatureSection) {
-      updates.signatureSection = healLegacySelectedShifts(updates.signatureSection);
-    }
-
-    if (effectiveStatus === "COMPLETED") {
-      // The client always sends signatureSection alongside status, but
-      // fall back to what's already persisted in case a caller updates
-      // status without resending it. Checked as it will actually be saved
-      // (after the signed-shift lock above).
-      const signatureSection =
-        updates.signatureSection !== undefined
-          ? updates.signatureSection
-          : existingDoc?.signatureSection;
-
-      // The shift count this report will have once this update applies: the
-      // requested one if sent (shiftCount is live/editable), else the persisted one.
-      const effectiveShiftCount =
-        updates.shiftCount !== undefined ? updates.shiftCount : existingDoc?.shiftCount;
-
-      if (!hasAtLeastOneShiftSignature(signatureSection, effectiveShiftCount)) {
-        return res.status(400).json({ error: MISSING_SIGNATURES_ERROR });
+      const built = buildDailyReportUpdate(req.body, existingDoc, authUser);
+      if (built.error) {
+        return res.status(400).json({ error: built.error });
       }
-
-      // completedShiftCount is set once, the first time a report becomes
-      // COMPLETED, and never changed again afterward - unlike shiftCount,
-      // which stays live/editable (e.g. adding a 3rd shift to an
-      // already-completed 2-shift report; see DailyProgressTwo.js's
-      // isNewlyRevealedShift, which depends on this staying put). If it's
-      // already persisted, keep that historical value; otherwise backfill
-      // it from the PERSISTED shiftCount (existingDoc, as of before this
-      // update), not the requested/live one in req.body/updates. For a
-      // legacy COMPLETED report that predates this field, the persisted
-      // shiftCount is what it actually was at the time it was originally
-      // completed - using the incoming shiftCount instead would let a
-      // request that flips such a report from 2 to 3 shifts (to open up
-      // the newly-added NOC signature) immediately persist
-      // completedShiftCount=3, which locks that very NOC shift before its
-      // signature was ever entered. The live shiftCount field itself
-      // still gets the requested value as normal, via the ...req.body
-      // spread above - this only changes what's captured as historical.
-      if (existingDoc?.completedShiftCount != null) {
-        updates.completedShiftCount = existingDoc.completedShiftCount;
-      } else {
-        const historicalShiftCount = existingDoc?.shiftCount;
-        updates.completedShiftCount = historicalShiftCount === 2 ? 2 : 3;
-      }
+      updatedReport = await DailyReport.findOneAndUpdate(
+        // Scoped to the authenticated user's own home, not the URL's
+        // :homeId (just a caller-supplied claim) - a record belonging to a
+        // different home can never be matched, let alone edited. null also
+        // matches a legacy report with no lastEditDate.
+        {
+          _id: req.params.reportId,
+          homeId: authUser.homeId,
+          lastEditDate: existingDoc.lastEditDate == null ? null : existingDoc.lastEditDate,
+        },
+        built.updates,
+        { new: true }
+      );
     }
-
-    const updatedReport = await DailyReport.findOneAndUpdate(
-      // Scoped to the authenticated user's own home, not the URL's
-      // :homeId (just a caller-supplied claim) - a record belonging to a
-      // different home can never be matched, let alone edited.
-      { _id: req.params.reportId, homeId: authUser.homeId },
-      updates,
-      { new: true }
-    );
 
     if (!updatedReport) {
-      console.error("Report not found for update");
-      return res.status(404).json({ error: "Report not found" });
+      console.error("Report kept changing while saving");
+      return res.status(409).json({
+        error: "This report was changed by someone else while you were saving. Please try again.",
+      });
     }
 
     console.log("Report updated successfully:", updatedReport._id);
@@ -497,14 +522,32 @@ router.put("/:homeId/:reportId", async (req, res) => {
 // This is a duplicate POST route and should be removed
 
 
-router.delete("/:homeId/:formId/", (req, res) => {
-  DailyReport.deleteOne({ _id: req.params.formId })
-    .then((data) => {
-      res.json(data);
-    })
-    .catch((e) => {
-      console.log(e);
-    });
+// Admin-level roles only, logged in to the report's own home; only ever
+// deletes a report in that home. Same rule as Incident Reports.
+router.delete("/:homeId/:formId/", async (req, res) => {
+  try {
+    const { authUser, errorResponse } = await resolveHomeScopedUser(req, req.params.homeId);
+    if (errorResponse) {
+      return res.status(errorResponse.status).json(errorResponse.body);
+    }
+    if (!isAdminUser(authUser)) {
+      return res.status(403).json({ error: "Only an administrator can delete a form." });
+    }
+    let data;
+    try {
+      data = await DailyReport.deleteOne({ _id: req.params.formId, homeId: authUser.homeId });
+    } catch (e) {
+      // A malformed id is a report that doesn't exist.
+      if (e && e.name === "CastError") {
+        return res.status(404).json({ error: "Report not found" });
+      }
+      throw e;
+    }
+    res.json(data);
+  } catch (e) {
+    console.error("Error deleting Daily Progress Two report:", e);
+    res.status(500).json({ error: "Failed to delete Daily Report" });
+  }
 });
 
 module.exports = router;

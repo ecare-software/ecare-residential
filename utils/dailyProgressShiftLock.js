@@ -51,7 +51,8 @@ const isShiftContainer = (obj) => isPlainObject(obj) && SHIFTS.some((s) => s in 
 
 // Copies the stored value for `shift` into every { shift1, shift2, shift3 }
 // container under `incoming`, recursing through nested rows. A row the
-// request left out but which has a stored value for the shift is added back.
+// request left out, or sent as null or some other non-object, but which has a
+// stored value is put back as an object holding just the locked shift's value.
 function pinShiftInSection(incoming, stored, shift) {
   if (!isPlainObject(incoming)) return;
   if (isShiftContainer(incoming) || isShiftContainer(stored)) {
@@ -63,17 +64,19 @@ function pinShiftInSection(incoming, stored, shift) {
   keys.delete("_id");
   keys.forEach((key) => {
     const storedChild = stored ? stored[key] : undefined;
-    if (incoming[key] === undefined && isPlainObject(storedChild)) incoming[key] = {};
+    if (!isPlainObject(incoming[key]) && isPlainObject(storedChild)) incoming[key] = {};
     if (isPlainObject(incoming[key])) pinShiftInSection(incoming[key], storedChild, shift);
   });
 }
 
 // Timeline entries are matched by timeLabel. A stored entry missing from the
-// request keeps its value for the locked shift.
+// request keeps its value for the locked shift, and goes back where the stored
+// timeline had it: the form reads the timeline by position, so an entry
+// appended at the end would show against the wrong time.
 function pinShiftInTimeline(incoming, stored, shift) {
-  if (!Array.isArray(incoming)) return incoming;
-  const storedByLabel = new Map((stored || []).map((e) => [e.timeLabel, e]));
-  const result = incoming.map((entry) => {
+  const storedList = Array.isArray(stored) ? stored : [];
+  const storedByLabel = new Map(storedList.map((e) => [e && e.timeLabel, e]));
+  const result = (Array.isArray(incoming) ? incoming : []).map((entry) => {
     if (!isPlainObject(entry)) return entry;
     const pinned = { ...entry };
     const storedEntry = storedByLabel.get(entry.timeLabel);
@@ -81,11 +84,16 @@ function pinShiftInTimeline(incoming, stored, shift) {
     else delete pinned[shift];
     return pinned;
   });
-  const incomingLabels = new Set(result.map((e) => e && e.timeLabel));
-  (stored || []).forEach((entry) => {
-    if (!incomingLabels.has(entry.timeLabel) && entry[shift]) {
-      result.push({ timeLabel: entry.timeLabel, [shift]: entry[shift] });
-    }
+  const labelOf = (e) => (isPlainObject(e) ? e.timeLabel : undefined);
+  storedList.forEach((entry, storedIdx) => {
+    if (!isPlainObject(entry) || !entry[shift]) return;
+    if (result.some((e) => labelOf(e) === entry.timeLabel)) return;
+    // Insert before the first later stored entry that's in the result.
+    const laterLabels = new Set(storedList.slice(storedIdx + 1).map(labelOf));
+    const at = result.findIndex((e) => laterLabels.has(labelOf(e)));
+    const restored = { timeLabel: entry.timeLabel, [shift]: entry[shift] };
+    if (at === -1) result.push(restored);
+    else result.splice(at, 0, restored);
   });
   return result;
 }
@@ -108,9 +116,12 @@ function applySignedShiftLock(updates, existing, isAdmin) {
   const locked = signedShifts(existing.signatureSection);
   if (locked.length === 0) return updates;
 
-  // Saved signatures: kept for everyone.
-  if (isPlainObject(updates.signatureSection)) {
-    updates.signatureSection = { ...updates.signatureSection };
+  // Saved signatures: kept for everyone. A signatureSection sent as null or
+  // some other non-object would otherwise wipe them.
+  if (updates.signatureSection !== undefined) {
+    updates.signatureSection = isPlainObject(updates.signatureSection)
+      ? { ...updates.signatureSection }
+      : {};
     locked.forEach((shift) => {
       pinSignatureSlot(updates.signatureSection, existing.signatureSection, SHIFTS.indexOf(shift));
     });
@@ -121,10 +132,13 @@ function applySignedShiftLock(updates, existing, isAdmin) {
   // Signed shifts' data: kept for everyone but admins.
   locked.forEach((shift) => {
     PER_SHIFT_SECTIONS.forEach((section) => {
-      if (isPlainObject(updates[section])) {
-        updates[section] = JSON.parse(JSON.stringify(updates[section]));
-        pinShiftInSection(updates[section], existing[section], shift);
-      }
+      if (updates[section] === undefined) return;
+      // A section sent as null or some other non-object would otherwise
+      // replace the whole stored section, signed shifts included.
+      updates[section] = isPlainObject(updates[section])
+        ? JSON.parse(JSON.stringify(updates[section]))
+        : {};
+      pinShiftInSection(updates[section], existing[section], shift);
     });
     if (updates.timeline !== undefined) {
       updates.timeline = pinShiftInTimeline(updates.timeline, existing.timeline, shift);
