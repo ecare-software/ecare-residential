@@ -10,6 +10,9 @@ const {
   MONGO_OPERATOR_ERROR,
 } = require("../../utils/rejectMongoOperators");
 const { applyCreateDateEdit } = require("../../utils/applyCreateDateEdit");
+const { isAdminUser } = require("../../utils/adminRoles");
+const { findOrNullOnBadId } = require("../../utils/findOrNullOnBadId");
+const { applySignedShiftLock } = require("../../utils/dailyProgressShiftLock");
 
 const router = express.Router();
 
@@ -364,19 +367,30 @@ router.put("/:homeId/:reportId", async (req, res) => {
     // fields. Scoped to the authenticated user's own home too, so this
     // can't be used to read another tenant's data for a record this
     // request could never actually update anyway.
-    let effectiveStatus = req.body.status;
-    let existingDoc = null;
-    if (effectiveStatus === undefined || req.body.signatureSection === undefined) {
-      existingDoc = await DailyReport.findOne({
+    //
+    // The whole stored report is read once, up front: the signed-shift lock
+    // below needs every section of it, and the status/shift-count checks
+    // reuse it. A malformed :reportId is a report that doesn't exist.
+    const existingDoc = await findOrNullOnBadId(
+      DailyReport.findOne({
         _id: req.params.reportId,
         homeId: authUser.homeId,
-      }).select("status signatureSection shiftCount completedShiftCount");
+      }).lean()
+    );
+    if (!existingDoc) {
+      return res.status(404).json({ error: "Report not found" });
     }
+    let effectiveStatus = req.body.status;
     if (effectiveStatus === undefined) {
-      effectiveStatus = existingDoc?.status;
+      effectiveStatus = existingDoc.status;
     }
 
     const updates = { ...req.body, lastEditDate: new Date() };
+    // Once a shift is signed its entries are locked: only an admin-level
+    // role can change them, and nobody can change the saved signature
+    // itself. Locked values are kept from the stored report rather than
+    // the request rejected - see utils/dailyProgressShiftLock.js.
+    applySignedShiftLock(updates, existingDoc, isAdminUser(authUser));
     // createdBy/createdByName/homeId/createDate are set once at creation
     // and must stay immutable - strip them from every edit regardless of
     // what the request body claims, rather than letting an edit silently
@@ -415,28 +429,19 @@ router.put("/:homeId/:reportId", async (req, res) => {
     }
 
     if (effectiveStatus === "COMPLETED") {
-      // The two triggers above may not have fetched existingDoc (e.g.
-      // status and signatureSection were both sent explicitly) but this
-      // branch still needs the persisted shiftCount/completedShiftCount.
-      if (!existingDoc) {
-        existingDoc = await DailyReport.findOne({
-          _id: req.params.reportId,
-          homeId: authUser.homeId,
-        }).select("status signatureSection shiftCount completedShiftCount");
-      }
-
       // The client always sends signatureSection alongside status, but
       // fall back to what's already persisted in case a caller updates
-      // status without resending it.
+      // status without resending it. Checked as it will actually be saved
+      // (after the signed-shift lock above).
       const signatureSection =
-        req.body.signatureSection !== undefined
-          ? req.body.signatureSection
+        updates.signatureSection !== undefined
+          ? updates.signatureSection
           : existingDoc?.signatureSection;
 
       // The shift count this report will have once this update applies: the
       // requested one if sent (shiftCount is live/editable), else the persisted one.
       const effectiveShiftCount =
-        req.body.shiftCount !== undefined ? req.body.shiftCount : existingDoc?.shiftCount;
+        updates.shiftCount !== undefined ? updates.shiftCount : existingDoc?.shiftCount;
 
       if (!hasAtLeastOneShiftSignature(signatureSection, effectiveShiftCount)) {
         return res.status(400).json({ error: MISSING_SIGNATURES_ERROR });

@@ -8,6 +8,7 @@ import Cookies from "universal-cookie";
 import SignatureCanvas from "react-signature-canvas";
 import { GetUserSig } from "../../utils/GetUserSig";
 import { isAdminUser } from "../../utils/AdminReportingRoles";
+import { lockedShiftIndexes, SHIFT_LABELS } from "../../utils/dailyProgressShiftLock";
 import {
   mapDailyIntake,
   mapRecTherapeuticActivity,
@@ -1110,6 +1111,13 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
 
   const isLocked = !formData.childSelected;
 
+  // A signed shift's column, summary and timeline entries are locked for
+  // everyone but admin-level roles (the server enforces the same rule -
+  // utils/dailyProgressShiftLock.js). formData, not propFormData, so a
+  // signature saved earlier in this session locks its shift straight away.
+  const lockedShifts = lockedShiftIndexes(formData?.signatureSection, effectiveUserObj);
+  const isShiftLocked = (colIndex) => isLocked || lockedShifts.includes(colIndex);
+
   // Back-dating an already-saved report is admin/supervisor-only (see
   // utils/applyCreateDateEdit.js server-side) - direct care staff can
   // still set the creation date once, while first creating the report
@@ -1230,6 +1238,13 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
 
         {/* Main Form Sections */}
         <Form className="d-flex flex-column align-items-center">
+          {lockedShifts.length > 0 && (
+            <div className="alert alert-info alert-inline hide-on-print" role="status" style={{ width: "650px", marginTop: "12px" }}>
+              {lockedShifts.map((i) => SHIFT_LABELS[i]).join(" and ")}{" "}
+              {lockedShifts.length > 1 ? "shifts have" : "shift has"} been signed, so{" "}
+              {lockedShifts.length > 1 ? "their" : "its"} entries are locked. Only an admin can change them.
+            </div>
+          )}
           {[
             // Remove the title prop to prevent it from being passed to ShiftTable
             { labels: labels.levelOfPrecaution, checkState: checked, toggleFn: toggleLevelOfPrecaution },
@@ -1252,6 +1267,7 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
                   timeline={timeline}
                   setTimeline={setTimeline}
                   isLocked={isLocked}
+                  isShiftLocked={isShiftLocked}
                   shiftCount={shiftCount}
                 />
                 {section.showSirReminder && sirBehaviorsSelected.length > 0 && sirStatus !== "done" && (
@@ -1282,7 +1298,7 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
             </div>
           ))}
 
-          <ShiftSummary shiftSummary={shiftSummary} setShiftSummary={setShiftSummary} isLocked={isLocked} shiftCount={shiftCount} />
+          <ShiftSummary shiftSummary={shiftSummary} setShiftSummary={setShiftSummary} isLocked={isLocked} isShiftLocked={isShiftLocked} shiftCount={shiftCount} />
           <ClothingDescription clothingDescription={clothingDescription} setClothingDescription={setClothingDescription} isLocked={isLocked}/>
           <SignatureSection
             sigRefs={sigRefs}
@@ -1338,7 +1354,10 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
 };
 
 // ---- ShiftTable ----
-const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [], onRadioChange, recActivityRadios, setRecActivityRadios, timeline, setTimeline, isLocked, shiftCount = 3 }) => {
+const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [], onRadioChange, recActivityRadios, setRecActivityRadios, timeline, setTimeline, isLocked, isShiftLocked, shiftCount = 3 }) => {
+  // Per column: locked when the whole form is (no child yet) or that shift
+  // is signed.
+  const columnLocked = (colIndex) => (isShiftLocked ? isShiftLocked(colIndex) : isLocked);
   const visibleShifts = shiftCount === 2 ? 2 : 3;
   const rowRefs = useRef([]);
   const [rowHeights, setRowHeights] = useState([]);
@@ -1441,6 +1460,7 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
 
             {/* Cells */}
             {Array.from({ length: visibleShifts }).map((_, colIndex) => {
+              const cellLocked = columnLocked(colIndex);
               const sharedStyle = {
                 width: BOX_WIDTH,
                 height: rowHeight,
@@ -1471,13 +1491,13 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
                 if (labels[0] === "9:00PM") {
                   return (
                     <input
-                      disabled={isLocked}
+                      disabled={cellLocked}
                       key={colIndex}
                       type="text"
                       style={sharedStyle}
                       value={timeline[rowIndex]?.[colIndex] || ""}
                       onChange={(e) => {
-                        if(isLocked) return;
+                        if(cellLocked) return;
                         const val = e.target.value;
                         setTimeline((prev) => {
                           const updated = [...prev];
@@ -1498,11 +1518,11 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
                   const intakeRowIndex = rowIndex - 1; // subtract 1 because first row is header
                   return (
                     <select
-                      disabled={isLocked}
+                      disabled={cellLocked}
                       key={colIndex}
                       value={checkState[intakeRowIndex]?.[colIndex] || ""}
                       onChange={(e) => {
-                        if(isLocked) return; 
+                        if(cellLocked) return; 
                         onRadioChange(intakeRowIndex, colIndex, e.target.value)}}
                       style={{ ...sharedStyle, backgroundColor: "#fff" }}
                     >
@@ -1545,11 +1565,11 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
 
                 return (
                   <select
-                    disabled={isLocked}
+                    disabled={cellLocked}
                     key={colIndex}
                     value={valueArray?.[colIndex] || ""}
                     onChange={(e) => {
-                      if(isLocked) return;
+                      if(cellLocked) return;
                       setterFn && setterFn(colIndex, e.target.value)}}
                     style={{ ...sharedStyle, backgroundColor: "#fff" }}
                   >
@@ -1566,14 +1586,14 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
               return (
                 <div
                   key={colIndex}
-                  onClick={() => { if (isLocked) return; toggleFn && toggleFn(rowIndex - 1, colIndex)}}
+                  onClick={() => { if (cellLocked) return; toggleFn && toggleFn(rowIndex - 1, colIndex)}}
                   style={{
                     ...sharedStyle,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    cursor: isLocked ? "not-allowed" : "pointer",
-                    opacity: isLocked ? 0.5 : 1,
+                    cursor: cellLocked ? "not-allowed" : "pointer",
+                    opacity: cellLocked ? 0.5 : 1,
                     backgroundColor: isChecked ? "#d4edda" : "#fff",
                     fontSize: "18px",
                   }}
@@ -1590,14 +1610,16 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
 };
 
 // ---- ShiftSummary ----
-const ShiftSummary = ({ shiftSummary, setShiftSummary, isLocked, shiftCount = 3 }) => {
+const ShiftSummary = ({ shiftSummary, setShiftSummary, isLocked, isShiftLocked, shiftCount = 3 }) => {
   const shiftKeys = { "1st": "shift1", "2nd": "shift2", "3rd": "shift3" };
   const visibleShifts = shiftCount === 2 ? 2 : 3;
   return (
     <div className="d-flex justify-content-center" style={{ width: "100%" }}>
       <div style={{ border: "1px solid #ccc", borderRadius: "4px", padding: "15px", width: "650px", backgroundColor: "#f8f9fa", marginTop: "20px" }}>
         <div style={{ fontWeight: "600", fontSize: "16px", marginBottom: "10px", textAlign: "center" }}>Shift Summary</div>
-        {["1st", "2nd", "3rd"].slice(0, visibleShifts).map((shift) => (
+        {["1st", "2nd", "3rd"].slice(0, visibleShifts).map((shift, colIndex) => {
+          const summaryLocked = isShiftLocked ? isShiftLocked(colIndex) : isLocked;
+          return (
           <div key={shift} style={{ marginBottom: "10px" }}>
             <label style={{ fontWeight: "500", marginBottom: "5px" }}>{shift} Shift:</label>
             <textarea 
@@ -1605,15 +1627,16 @@ const ShiftSummary = ({ shiftSummary, setShiftSummary, isLocked, shiftCount = 3 
               style={{resize:"vertical", minHeight:"60px"}} 
               className="form-control" 
               value={shiftSummary ? shiftSummary[shiftKeys[shift]] || "" : ""} 
-              disabled={isLocked}
+              disabled={summaryLocked}
               onChange={(e) => {
-                if (isLocked) return;
+                if (summaryLocked) return;
                 const val = e?.target?.value || "";
                 setShiftSummary((prev) => ({ ...(prev || { shift1: "", shift2: "", shift3: "" }), [shiftKeys[shift]]: val }));
               }} 
             />
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

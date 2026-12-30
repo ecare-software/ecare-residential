@@ -1,0 +1,271 @@
+// Daily Progress Note Two: once a shift is signed, its entries are locked.
+//   - direct care staff can't change a signed shift's data
+//   - admin-level roles still can
+//   - nobody can clear or replace a saved signature
+//   - unsigned shifts stay editable by everyone
+//
+// Runs the real PUT route, auth and home check against an in-memory fake
+// database - see helpers.js.
+
+const { describe } = require("node:test");
+const assert = require("node:assert/strict");
+
+const DailyReport = require("../../models/DailyProgressNoteTwo");
+const { applySignedShiftLock, signedShifts } = require("../../utils/dailyProgressShiftLock");
+const { seeded, installFakeModel, startServer } = require("./helpers");
+
+const reports = installFakeModel(DailyReport);
+const call = startServer({
+  "/api/dailyProgressNoteTwo": require("../../routes/api/dailyProgressNoteTwo"),
+});
+
+const SIG_IMG = "data:image/png;base64," + "A".repeat(200);
+const OTHER_IMG = "data:image/png;base64," + "B".repeat(200);
+const URL_ = "/api/dailyProgressNoteTwo/home1/dp-1";
+
+// AM (shift1) signed; PM (shift2) and NOC (shift3) not.
+const storedReport = (extra = {}) => ({
+  _id: "dp-1",
+  homeId: "home1",
+  createdBy: "alice@home1.test",
+  child: { childId: "c1", name: "Kid One" },
+  status: "IN_PROGRESS",
+  shiftCount: 3,
+  levelOfPrecaution: {
+    staffInitials: { shift1: "AA", shift2: "", shift3: "" },
+    visuals: { shift1: true, shift2: false, shift3: false },
+  },
+  dailyIntake: { breakfast: { shift1: "Yes", shift2: "", shift3: "" } },
+  residentBehaviorPerformance: {
+    temperOutburst: { shift1: true, shift2: false, shift3: false },
+  },
+  shiftSummary: { shift1: "AM summary", shift2: "", shift3: "" },
+  timeline: [
+    { timeLabel: "9:00PM", shift1: "AA", shift2: "", shift3: "" },
+    { timeLabel: "9:15PM", shift1: "AA", shift2: "", shift3: "" },
+  ],
+  clothingDescription: { shirtBottoms: "blue shirt", shoes: "", other: "" },
+  signatureSection: {
+    signatures: [SIG_IMG, "", ""],
+    initials: ["AA", "", ""],
+    titles: ["Youth Care Worker", "", ""],
+    selectedShifts: ["AM", "", ""],
+  },
+  ...extra,
+});
+
+// What the form sends: every section whole, here with every shift's values
+// changed.
+const fullSave = (extra = {}) => ({
+  status: "IN_PROGRESS",
+  shiftCount: 3,
+  levelOfPrecaution: {
+    staffInitials: { shift1: "XX", shift2: "BB", shift3: "" },
+    visuals: { shift1: false, shift2: true, shift3: false },
+  },
+  dailyIntake: { breakfast: { shift1: "Refused", shift2: "Yes", shift3: "" } },
+  residentBehaviorPerformance: {
+    temperOutburst: { shift1: false, shift2: true, shift3: false },
+  },
+  shiftSummary: { shift1: "rewritten", shift2: "PM summary", shift3: "" },
+  timeline: [
+    { timeLabel: "9:00PM", shift1: "XX", shift2: "BB", shift3: "" },
+    { timeLabel: "9:15PM", shift1: "XX", shift2: "BB", shift3: "" },
+  ],
+  clothingDescription: { shirtBottoms: "red shirt", shoes: "", other: "" },
+  signatureSection: {
+    signatures: ["", "", ""],
+    initials: ["", "", ""],
+    titles: ["", "", ""],
+    selectedShifts: ["", "", ""],
+  },
+  ...extra,
+});
+
+const stored = () => reports.docs.find((d) => d._id === "dp-1");
+
+describe("Daily Progress Two signed-shift lock (route)", () => {
+  const test = seeded(() => {
+    reports.calls = { findOne: [], find: [], updateOne: [], deleteOne: [] };
+    reports.docs = [storedReport()];
+  });
+
+  test("direct care staff can't change a signed shift's entries", async () => {
+    const res = await call("PUT", URL_, { as: "bob", body: fullSave() });
+    assert.equal(res.status, 200);
+    const doc = stored();
+    assert.equal(doc.levelOfPrecaution.staffInitials.shift1, "AA");
+    assert.equal(doc.levelOfPrecaution.visuals.shift1, true);
+    assert.equal(doc.dailyIntake.breakfast.shift1, "Yes");
+    assert.equal(doc.residentBehaviorPerformance.temperOutburst.shift1, true);
+    assert.equal(doc.shiftSummary.shift1, "AM summary");
+    assert.deepEqual(doc.timeline.map((e) => e.shift1), ["AA", "AA"]);
+  });
+
+  test("unsigned shifts stay editable by direct care staff", async () => {
+    await call("PUT", URL_, { as: "bob", body: fullSave() });
+    const doc = stored();
+    assert.equal(doc.levelOfPrecaution.staffInitials.shift2, "BB");
+    assert.equal(doc.levelOfPrecaution.visuals.shift2, true);
+    assert.equal(doc.dailyIntake.breakfast.shift2, "Yes");
+    assert.equal(doc.shiftSummary.shift2, "PM summary");
+    assert.deepEqual(doc.timeline.map((e) => e.shift2), ["BB", "BB"]);
+  });
+
+  test("the shared clothing description stays editable", async () => {
+    await call("PUT", URL_, { as: "bob", body: fullSave() });
+    assert.equal(stored().clothingDescription.shirtBottoms, "red shirt");
+  });
+
+  test("the author of the signed shift can't change it either", async () => {
+    await call("PUT", URL_, { as: "alice", body: fullSave() });
+    assert.equal(stored().shiftSummary.shift1, "AM summary");
+  });
+
+  test("an admin-level role can still change a signed shift's entries", async () => {
+    const res = await call("PUT", URL_, { as: "sue", body: fullSave() });
+    assert.equal(res.status, 200);
+    const doc = stored();
+    assert.equal(doc.shiftSummary.shift1, "rewritten");
+    assert.equal(doc.levelOfPrecaution.visuals.shift1, false);
+    assert.deepEqual(doc.timeline.map((e) => e.shift1), ["XX", "XX"]);
+  });
+
+  test("nobody can clear or replace a saved signature, admins included", async () => {
+    for (const who of ["bob", "sue"]) {
+      await call("PUT", URL_, {
+        as: who,
+        body: fullSave({
+          signatureSection: {
+            signatures: [OTHER_IMG, "", ""],
+            initials: ["ZZ", "", ""],
+            titles: ["Admin", "", ""],
+            selectedShifts: ["AM", "", ""],
+          },
+        }),
+      });
+      const sig = stored().signatureSection;
+      assert.equal(sig.signatures[0], SIG_IMG, who);
+      assert.equal(sig.initials[0], "AA", who);
+      assert.equal(sig.titles[0], "Youth Care Worker", who);
+    }
+  });
+
+  test("the next shift can still sign", async () => {
+    await call("PUT", URL_, {
+      as: "bob",
+      body: fullSave({
+        signatureSection: {
+          signatures: ["", OTHER_IMG, ""],
+          initials: ["", "BB", ""],
+          titles: ["", "Youth Care Worker", ""],
+          selectedShifts: ["", "PM", ""],
+        },
+      }),
+    });
+    const sig = stored().signatureSection;
+    assert.equal(sig.signatures[0], SIG_IMG);
+    assert.equal(sig.signatures[1], OTHER_IMG);
+    assert.equal(sig.initials[1], "BB");
+  });
+
+  test("a stale save that leaves out rows doesn't erase the signed shift's entries", async () => {
+    await call("PUT", URL_, {
+      as: "bob",
+      body: {
+        status: "IN_PROGRESS",
+        residentBehaviorPerformance: {},
+        timeline: [{ timeLabel: "9:00PM", shift1: "", shift2: "BB", shift3: "" }],
+        signatureSection: { signatures: [], initials: [], titles: [], selectedShifts: [] },
+      },
+    });
+    const doc = stored();
+    assert.equal(doc.residentBehaviorPerformance.temperOutburst.shift1, true);
+    assert.deepEqual(
+      doc.timeline.map((e) => [e.timeLabel, e.shift1]),
+      [["9:00PM", "AA"], ["9:15PM", "AA"]]
+    );
+    assert.equal(doc.signatureSection.signatures[0], SIG_IMG);
+  });
+
+  test("a report can still be submitted on the strength of a stored signature", async () => {
+    const res = await call("PUT", URL_, { as: "bob", body: fullSave({ status: "COMPLETED" }) });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(stored().status, "COMPLETED");
+  });
+
+  test("direct care staff can't hide a signed NOC shift by switching to two shifts", async () => {
+    reports.docs = [
+      storedReport({
+        signatureSection: {
+          signatures: ["", "", SIG_IMG],
+          initials: ["", "", "CC"],
+          titles: ["", "", "Youth Care Worker"],
+          selectedShifts: ["", "", "NOC"],
+        },
+      }),
+    ];
+    await call("PUT", URL_, { as: "bob", body: fullSave({ shiftCount: 2 }) });
+    assert.equal(stored().shiftCount, 3);
+    await call("PUT", URL_, { as: "sue", body: fullSave({ shiftCount: 2 }) });
+    assert.equal(stored().shiftCount, 2);
+  });
+
+  test("with no signatures, every shift is editable", async () => {
+    reports.docs = [
+      storedReport({
+        signatureSection: { signatures: ["", "", ""], initials: [], titles: [], selectedShifts: [] },
+      }),
+    ];
+    await call("PUT", URL_, { as: "bob", body: fullSave() });
+    assert.equal(stored().shiftSummary.shift1, "rewritten");
+  });
+
+  test("a missing or malformed report id returns 404", async () => {
+    assert.equal((await call("PUT", "/api/dailyProgressNoteTwo/home1/nope", { as: "bob", body: fullSave() })).status, 404);
+    assert.equal((await call("PUT", "/api/dailyProgressNoteTwo/home1/not-an-id", { as: "bob", body: fullSave() })).status, 404);
+  });
+
+  test("another home's report can't be edited", async () => {
+    const res = await call("PUT", "/api/dailyProgressNoteTwo/home2/dp-1", { as: "otto", body: fullSave() });
+    assert.equal(res.status, 404);
+    assert.equal(stored().shiftSummary.shift2, "");
+  });
+});
+
+describe("applySignedShiftLock (unit)", () => {
+  const test = seeded(() => {});
+
+  test("signedShifts reads saved signature images by slot", () => {
+    assert.deepEqual(signedShifts({ signatures: [SIG_IMG, "", SIG_IMG] }), ["shift1", "shift3"]);
+    assert.deepEqual(signedShifts({ signatures: ["data:image/png;base64,short", "not an image"] }), []);
+    assert.deepEqual(signedShifts(undefined), []);
+  });
+
+  test("leaves the request alone when no shift is signed", () => {
+    const updates = fullSave();
+    const before = JSON.stringify(updates);
+    applySignedShiftLock(updates, storedReport({ signatureSection: { signatures: [] } }), false);
+    assert.equal(JSON.stringify(updates), before);
+  });
+
+  test("a signed shift with no stored value falls back to the field's default", () => {
+    const updates = { shiftSummary: { shift1: "sneaked in", shift2: "ok" } };
+    applySignedShiftLock(updates, storedReport({ shiftSummary: undefined }), false);
+    assert.ok(!("shift1" in updates.shiftSummary));
+    assert.equal(updates.shiftSummary.shift2, "ok");
+  });
+
+  test("doesn't add sections the request didn't send", () => {
+    const updates = { status: "IN_PROGRESS" };
+    applySignedShiftLock(updates, storedReport(), false);
+    assert.deepEqual(Object.keys(updates), ["status"]);
+  });
+
+  test("doesn't modify the caller's original section objects", () => {
+    const body = fullSave();
+    const updates = { ...body };
+    applySignedShiftLock(updates, storedReport(), false);
+    assert.equal(body.shiftSummary.shift1, "rewritten");
+  });
+});
