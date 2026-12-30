@@ -78,6 +78,14 @@ const seriousIncidentOptions = [
   "Suicidal (attempt)"
 ];
 
+// Display labels for options whose stored value is an abbreviation.
+// Stored values stay unchanged so existing records still match.
+const incidentOptionLabels = {
+  "SAO (victim)": "Sexual Acting Out (victim)",
+  "SAO (self)": "Sexual Acting Out (self)",
+  "SAO (aggressor)": "Sexual Acting Out (aggressor)"
+};
+
 var interval = 0; // used for autosaving
 let initAutoSave = false;
 class DailyProgressAndActivity extends Component {
@@ -1289,7 +1297,7 @@ class DailyProgressAndActivity extends Component {
 
                       {this.state.incident_type === "Serious Incident" &&
                         seriousIncidentOptions.map((opt) => (
-                          <option value={opt}>{opt}</option>
+                          <option value={opt}>{incidentOptionLabels[opt] || opt}</option>
                         ))}
                     </Form.Control>
                   </div>
@@ -1975,7 +1983,7 @@ class DailyProgressAndActivity extends Component {
 
                         {this.state.incident_type === "Serious Incident" &&
                           seriousIncidentOptions.map((opt) => (
-                            <option value={opt}>{opt}</option>
+                            <option value={opt}>{incidentOptionLabels[opt] || opt}</option>
                           ))}
                       </Form.Control>
                     </div>

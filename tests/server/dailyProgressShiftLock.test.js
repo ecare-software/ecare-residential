@@ -188,8 +188,19 @@ describe("Daily Progress Two signed-shift lock (route)", () => {
     assert.equal(doc.signatureSection.signatures[0], SIG_IMG);
   });
 
-  test("a report can still be submitted on the strength of a stored signature", async () => {
-    const res = await call("PUT", URL_, { as: "bob", body: fullSave({ status: "COMPLETED" }) });
+  test("a stored AM signature plus a new PM signature completes the report", async () => {
+    const res = await call("PUT", URL_, {
+      as: "bob",
+      body: fullSave({
+        status: "COMPLETED",
+        signatureSection: {
+          signatures: ["", OTHER_IMG, ""],
+          initials: ["", "BB", ""],
+          titles: ["", "Youth Care Worker", ""],
+          selectedShifts: ["", "PM", ""],
+        },
+      }),
+    });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(stored().status, "COMPLETED");
   });
@@ -459,5 +470,83 @@ describe("Daily Progress Two delete", () => {
   test("a malformed id returns 404", async () => {
     const res = await call("DELETE", "/api/dailyProgressNoteTwo/home1/not-an-id/", { as: "sue" });
     assert.equal(res.status, 404);
+  });
+});
+
+describe("Daily Progress Two completion needs the AM and PM signatures", () => {
+  const test = seeded(() => {
+    reports.calls = { findOne: [], find: [], updateOne: [], deleteOne: [] };
+    reports.docs = [];
+  });
+
+  const slot = (img, shift) => (img ? { img, initials: "ZZ", title: "Youth Care Worker", shift } : null);
+  const section = (am, pm, noc) => {
+    const slots = [slot(am, "AM"), slot(pm, "PM"), slot(noc, "NOC")];
+    return {
+      signatures: slots.map((x) => (x ? x.img : "")),
+      initials: slots.map((x) => (x ? x.initials : "")),
+      titles: slots.map((x) => (x ? x.title : "")),
+      selectedShifts: slots.map((x) => (x ? x.shift : "")),
+    };
+  };
+  const cases = [
+    ["no signatures", section(null, null, null), 3, false],
+    ["AM only", section(SIG_IMG, null, null), 3, false],
+    ["PM only", section(null, SIG_IMG, null), 3, false],
+    ["NOC only", section(null, null, SIG_IMG), 3, false],
+    ["AM and NOC", section(SIG_IMG, null, SIG_IMG), 3, false],
+    ["PM and NOC", section(null, SIG_IMG, SIG_IMG), 3, false],
+    ["AM only, 2-shift report", section(SIG_IMG, null, null), 2, false],
+    ["AM and PM", section(SIG_IMG, SIG_IMG, null), 3, true],
+    ["AM and PM, 2-shift report", section(SIG_IMG, SIG_IMG, null), 2, true],
+    ["all three", section(SIG_IMG, SIG_IMG, SIG_IMG), 3, true],
+  ];
+
+  for (const [name, signatureSection, shiftCount, ok] of cases) {
+    test(`update to COMPLETED with ${name}: ${ok ? "allowed" : "refused"}`, async () => {
+      reports.docs = [storedReport({ signatureSection: section(null, null, null), shiftCount })];
+      const res = await call("PUT", URL_, {
+        as: "bob",
+        body: { status: "COMPLETED", shiftCount, signatureSection },
+      });
+      assert.equal(res.status, ok ? 200 : 400, JSON.stringify(res.body));
+      assert.equal(stored().status, ok ? "COMPLETED" : "IN_PROGRESS");
+      if (!ok) assert.match(res.body.error, /AM and PM shifts must both be signed/);
+    });
+
+    test(`create as COMPLETED with ${name}: ${ok ? "allowed" : "refused"}`, async () => {
+      const res = await call("POST", "/api/dailyProgressNoteTwo", {
+        as: "bob",
+        body: {
+          homeId: "home1",
+          child: { childId: "c1", name: "Kid One" },
+          status: "COMPLETED",
+          shiftCount,
+          signatureSection,
+        },
+      });
+      assert.equal(res.status === 400, !ok, JSON.stringify(res.body));
+      assert.equal(reports.docs.length, ok ? 1 : 0);
+    });
+  }
+
+  test("a signature missing its initials or title doesn't count", async () => {
+    const signatureSection = section(SIG_IMG, SIG_IMG, null);
+    signatureSection.initials[1] = "";
+    reports.docs = [storedReport({ signatureSection: section(null, null, null) })];
+    const res = await call("PUT", URL_, { as: "bob", body: { status: "COMPLETED", signatureSection } });
+    assert.equal(res.status, 400);
+  });
+
+  test("a save that leaves status out of a COMPLETED report still needs both signatures", async () => {
+    reports.docs = [storedReport({ status: "COMPLETED" })]; // AM signed only
+    const res = await call("PUT", URL_, { as: "sue", body: { shiftSummary: { shift1: "x", shift2: "", shift3: "" } } });
+    assert.equal(res.status, 400);
+  });
+
+  test("drafts can still be saved with signatures missing", async () => {
+    reports.docs = [storedReport({ signatureSection: section(null, null, null) })];
+    const res = await call("PUT", URL_, { as: "bob", body: fullSave({ status: "IN_PROGRESS" }) });
+    assert.equal(res.status, 200);
   });
 });

@@ -68,17 +68,15 @@ function resolveAmPmSignature(signatureSection, idx) {
   return { valid: true, shift: expectedShift, inferred: true };
 }
 
-// Shifts sign independently - a report can be completed once ANY of its
-// shifts has a valid signature (real image, initials, title, and a shift
-// matching its slot). Missing shifts don't block the others; admins are
-// flagged about them instead (see getMissingSignatureShifts on the
-// client). Only the slots the report actually has count: a 2-shift report
-// hides slot 2 (NOC) in the UI, so a signature sitting there must not
-// complete it. The client also checks this, but that only protects the
-// UI - this is the server-side backstop.
-function hasAtLeastOneShiftSignature(signatureSection, shiftCount) {
-  const slots = Number(shiftCount) === 2 ? [0, 1] : [0, 1, 2];
-  return slots.some((idx) => resolveAmPmSignature(signatureSection, idx).valid);
+// A report can only be completed once both the AM (shift 1) and PM
+// (shift 2) shifts have a valid signature (real image, initials, title, and
+// a shift matching its slot). Every report has those two shifts, whatever
+// its shift count; the NOC shift (slot 2) doesn't block completion. The
+// client also checks this, but that only protects the UI - this is the
+// server-side backstop.
+const REQUIRED_SIGNATURE_SLOTS = [0, 1];
+function hasRequiredShiftSignatures(signatureSection) {
+  return REQUIRED_SIGNATURE_SLOTS.every((idx) => resolveAmPmSignature(signatureSection, idx).valid);
 }
 
 // Backfills any inferred (legacy) selectedShifts into a signatureSection
@@ -106,7 +104,7 @@ function healLegacySelectedShifts(signatureSection) {
 }
 
 const MISSING_SIGNATURES_ERROR =
-  "At least one shift signature (with initials, title, and shift) is required before this report can be marked COMPLETED.";
+  "The AM and PM shifts must both be signed (with initials, title, and shift) before this report can be marked COMPLETED.";
 
 // router.use((req, res, next) => {
 //   res.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
@@ -121,7 +119,7 @@ router.post("/", async (req, res) => {
   try {
     // Same verified-authentication + home-match requirement as the other
     // signature-protected form routes (see utils/requireUserSignature.js)
-    // - without it, hasAtLeastOneShiftSignature below only checks the
+    // - without it, hasRequiredShiftSignatures below only checks the
     // *shape* of the submitted signatureSection, not who submitted it, so
     // any anonymous caller could supply a fabricated data URL plus
     // truthy initials/title/shift and pass the check outright.
@@ -132,7 +130,7 @@ router.post("/", async (req, res) => {
 
     if (
       req.body.status === "COMPLETED" &&
-      !hasAtLeastOneShiftSignature(req.body.signatureSection, req.body.shiftCount)
+      !hasRequiredShiftSignatures(req.body.signatureSection)
     ) {
       return res.status(400).json({ error: MISSING_SIGNATURES_ERROR });
     }
@@ -390,12 +388,7 @@ function buildDailyReportUpdate(body, existingDoc, authUser) {
         ? updates.signatureSection
         : existingDoc?.signatureSection;
 
-    // The shift count this report will have once this update applies: the
-    // requested one if sent (shiftCount is live/editable), else the persisted one.
-    const effectiveShiftCount =
-      updates.shiftCount !== undefined ? updates.shiftCount : existingDoc?.shiftCount;
-
-    if (!hasAtLeastOneShiftSignature(signatureSection, effectiveShiftCount)) {
+    if (!hasRequiredShiftSignatures(signatureSection)) {
       return { error: MISSING_SIGNATURES_ERROR };
     }
 

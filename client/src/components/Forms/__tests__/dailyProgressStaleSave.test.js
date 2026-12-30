@@ -142,3 +142,46 @@ test("the lock banner lists three shifts readably", async () => {
   await summaries(utils);
   expect(utils.getByRole("status")).toHaveTextContent("AM, PM and NOC shifts have been signed");
 });
+
+describe("Submit needs the AM and PM signatures", () => {
+  const submit = async (signatures, shiftCount = 3) => {
+    const utils = renderForm(report({ shiftCount, signatureSection: sigSection(signatures) }));
+    await utils.findByText("Shift Summary");
+    mockPutResponse = report({ status: "COMPLETED", signatureSection: sigSection(signatures) });
+    fireEvent.click(utils.getByText("Submit"));
+    await wait(() => expect(alerts).toHaveLength(1));
+    return utils;
+  };
+
+  test("with only AM signed, Submit says PM must be signed and doesn't save", async () => {
+    const utils = await submit([SIG, "", ""]);
+    expect(alerts[0]).toBe(
+      'The PM shift must be signed before submission. Each signature needs initials and a title. Please select "Finish Later" to save progress.'
+    );
+    expect(mockPutBody).toBeNull();
+    expect(utils.getByText("⚠️ The PM shift must be signed before submission.")).toBeInTheDocument();
+  });
+
+  test("with only PM signed, Submit says AM must be signed", async () => {
+    await submit(["", SIG, ""]);
+    expect(alerts[0]).toMatch(/^The AM shift must be signed before submission\./);
+    expect(mockPutBody).toBeNull();
+  });
+
+  test("with neither signed (NOC alone doesn't count), Submit names both", async () => {
+    await submit(["", "", SIG]);
+    expect(alerts[0]).toMatch(/^The AM and PM shifts must both be signed before submission\./);
+    expect(mockPutBody).toBeNull();
+  });
+
+  test("with AM and PM signed, the report is submitted", async () => {
+    await submit([SIG, SIG, ""]);
+    expect(mockPutBody.status).toBe("COMPLETED");
+    expect(alerts[0]).toContain("Form submitted successfully!");
+  });
+
+  test("a 2-shift report with AM and PM signed is submitted", async () => {
+    await submit([SIG, SIG, ""], 2);
+    expect(mockPutBody.status).toBe("COMPLETED");
+  });
+});

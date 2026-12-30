@@ -853,16 +853,23 @@ const DailyProgressTwo = ({ valuesSet, formData: propFormData, userObj: propUser
       selectedShifts[idx];
   };
 
-  // Shifts sign independently: one valid signature is enough to submit, and an unsigned
-  // shift never blocks another. Admins are flagged about the gaps instead.
-const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).some(idx => isSignatureValid(idx));
+  // The AM and PM shifts must both be signed before the report can be
+  // submitted (the server enforces the same rule); NOC doesn't block it.
+  const missingRequiredShifts = () => [0, 1].filter((idx) => !isSignatureValid(idx));
+  const hasRequiredSignatures = () => missingRequiredShifts().length === 0;
+  const missingSignaturesMessage = () => {
+    const missing = missingRequiredShifts().map((idx) => ["AM", "PM"][idx]);
+    return missing.length === 2
+      ? "The AM and PM shifts must both be signed before submission."
+      : `The ${missing[0]} shift must be signed before submission.`;
+  };
   // ----- SAVE / SUBMIT -----
   const handleSave = async (action) => {
     try {
       // Validate all signatures are present if submitting
 
-      if (action === "submit" && !hasAnyValidSignature()) {
-        alert("At least one shift signature (with initials and title) must be completed before submission.");
+      if (action === "submit" && !hasRequiredSignatures()) {
+        alert(`${missingSignaturesMessage()} Each signature needs initials and a title. Please select "Finish Later" to save progress.`);
         return;
       }
 
@@ -1337,7 +1344,8 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
             valuesSet={valuesSet}
             propFormData={propFormData}
             isSignatureValid={isSignatureValid}
-            hasAnyValidSignature={hasAnyValidSignature}
+            hasRequiredSignatures={hasRequiredSignatures}
+            missingSignaturesMessage={missingSignaturesMessage}
             effectiveUserObj={effectiveUserObj}
             currentShift={currentShift}
             isLocked={isLocked}
@@ -1361,8 +1369,8 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
               style={{ width: "48%" }}
               onClick={() => handleSave("submit")}
               title={
-                !hasAnyValidSignature()
-                  ? "At least one shift signature must be completed before submission"
+                !hasRequiredSignatures()
+                  ? missingSignaturesMessage()
                   : "Submit form"
               }
             >
@@ -1709,7 +1717,8 @@ const SignatureSection = ({
   valuesSet,
   propFormData,
   isSignatureValid,
-  hasAnyValidSignature,
+  hasRequiredSignatures,
+  missingSignaturesMessage,
   effectiveUserObj,
   currentShift,
   isLocked,
@@ -2009,10 +2018,10 @@ const SignatureSection = ({
             </div>
           )}
           {formData.status !== "COMPLETED" && (
-            <div style={{ fontSize: "14px", color: hasAnyValidSignature() ? "green" : "red", marginTop: "5px" }}>
-              {hasAnyValidSignature()
-                ? "✓ Ready for submission - each shift signs for itself, so unsigned shifts don't block this"
-                : "⚠️ At least one shift signature is required before submission"}
+            <div style={{ fontSize: "14px", color: hasRequiredSignatures() ? "green" : "red", marginTop: "5px" }}>
+              {hasRequiredSignatures()
+                ? "✓ Ready for submission - the AM and PM shifts are signed"
+                : `⚠️ ${missingSignaturesMessage()}`}
             </div>
           )}
         </div>
