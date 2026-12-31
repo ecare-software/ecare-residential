@@ -8,6 +8,7 @@ import Cookies from "universal-cookie";
 import SignatureCanvas from "react-signature-canvas";
 import { GetUserSig } from "../../utils/GetUserSig";
 import { isAdminUser } from "../../utils/AdminReportingRoles";
+import { lockedShiftIndexes, joinShiftNames, signedElsewhereNotice } from "../../utils/dailyProgressShiftLock";
 import {
   mapDailyIntake,
   mapRecTherapeuticActivity,
@@ -223,6 +224,292 @@ const DailyProgressTwo = ({ valuesSet, formData: propFormData, userObj: propUser
     fetchClients();
   }, [userObj?.homeId, propUserObj?.homeId]);
 
+  // Loads every per-shift section (checkboxes, intake, radios, timeline)
+  // from a stored report into the form's state. Used when an existing report
+  // opens, and after each save: the server keeps a signed shift's stored
+  // values whatever the request sent, so the form must show what was saved.
+  function loadSections(report) {
+    // Populate checkbox states from report
+    if (report.levelOfPrecaution) {
+      const newChecked = initCheckState(labels.levelOfPrecaution.slice(1));
+
+      // Handle if levelOfPrecaution is a string
+      if (typeof report.levelOfPrecaution === 'string') {
+        // Initialize an empty object structure
+        report.levelOfPrecaution = {
+          visuals: { shift1: false, shift2: false, shift3: false },
+          suicidal: { shift1: false, shift2: false, shift3: false },
+          homicidal: { shift1: false, shift2: false, shift3: false },
+          oneToOne: { shift1: false, shift2: false, shift3: false },
+          awol: { shift1: false, shift2: false, shift3: false }
+        };
+      }
+
+      // Map the data to the checkboxes
+      if (report.levelOfPrecaution.visuals) {
+        newChecked[0][0] = report.levelOfPrecaution.visuals.shift1 || false;
+        newChecked[0][1] = report.levelOfPrecaution.visuals.shift2 || false;
+        newChecked[0][2] = report.levelOfPrecaution.visuals.shift3 || false;
+      }
+
+      if (report.levelOfPrecaution.suicidal) {
+        newChecked[1][0] = report.levelOfPrecaution.suicidal.shift1 || false;
+        newChecked[1][1] = report.levelOfPrecaution.suicidal.shift2 || false;
+        newChecked[1][2] = report.levelOfPrecaution.suicidal.shift3 || false;
+      }
+
+      if (report.levelOfPrecaution.homicidal) {
+        newChecked[2][0] = report.levelOfPrecaution.homicidal.shift1 || false;
+        newChecked[2][1] = report.levelOfPrecaution.homicidal.shift2 || false;
+        newChecked[2][2] = report.levelOfPrecaution.homicidal.shift3 || false;
+      }
+
+      if (report.levelOfPrecaution.oneToOne) {
+        newChecked[3][0] = report.levelOfPrecaution.oneToOne.shift1 || false;
+        newChecked[3][1] = report.levelOfPrecaution.oneToOne.shift2 || false;
+        newChecked[3][2] = report.levelOfPrecaution.oneToOne.shift3 || false;
+      }
+
+      if (report.levelOfPrecaution.awol) {
+        newChecked[4][0] = report.levelOfPrecaution.awol.shift1 || false;
+        newChecked[4][1] = report.levelOfPrecaution.awol.shift2 || false;
+        newChecked[4][2] = report.levelOfPrecaution.awol.shift3 || false;
+      }
+
+      setChecked(newChecked);
+    }
+
+    // Populate hygiene checkboxes
+    if (report.hygieneCompleted) {
+      const newHygieneChecked = initCheckState(labels.hygiene.slice(1));
+
+      if (report.hygieneCompleted.yes) {
+        newHygieneChecked[0][0] = report.hygieneCompleted.yes.shift1 || false;
+        newHygieneChecked[0][1] = report.hygieneCompleted.yes.shift2 || false;
+        newHygieneChecked[0][2] = report.hygieneCompleted.yes.shift3 || false;
+      }
+
+      if (report.hygieneCompleted.refused) {
+        newHygieneChecked[1][0] = report.hygieneCompleted.refused.shift1 || false;
+        newHygieneChecked[1][1] = report.hygieneCompleted.refused.shift2 || false;
+        newHygieneChecked[1][2] = report.hygieneCompleted.refused.shift3 || false;
+      }
+
+      if (report.hygieneCompleted.needAssistance) {
+        newHygieneChecked[2][0] = report.hygieneCompleted.needAssistance.shift1 || false;
+        newHygieneChecked[2][1] = report.hygieneCompleted.needAssistance.shift2 || false;
+        newHygieneChecked[2][2] = report.hygieneCompleted.needAssistance.shift3 || false;
+      }
+
+      setHygieneChecked(newHygieneChecked);
+    }
+
+    // Populate daily chores checkboxes
+    if (report.dailyChoresCompleted) {
+      const newDailyChoresChecked = initCheckState(labels.dailyChores.slice(1));
+
+      if (report.dailyChoresCompleted.yes) {
+        newDailyChoresChecked[0][0] = report.dailyChoresCompleted.yes.shift1 || false;
+        newDailyChoresChecked[0][1] = report.dailyChoresCompleted.yes.shift2 || false;
+        newDailyChoresChecked[0][2] = report.dailyChoresCompleted.yes.shift3 || false;
+      }
+
+      if (report.dailyChoresCompleted.neededPrompting) {
+        newDailyChoresChecked[1][0] = report.dailyChoresCompleted.neededPrompting.shift1 || false;
+        newDailyChoresChecked[1][1] = report.dailyChoresCompleted.neededPrompting.shift2 || false;
+        newDailyChoresChecked[1][2] = report.dailyChoresCompleted.neededPrompting.shift3 || false;
+      }
+
+      if (report.dailyChoresCompleted.refused) {
+        newDailyChoresChecked[2][0] = report.dailyChoresCompleted.refused.shift1 || false;
+        newDailyChoresChecked[2][1] = report.dailyChoresCompleted.refused.shift2 || false;
+        newDailyChoresChecked[2][2] = report.dailyChoresCompleted.refused.shift3 || false;
+      }
+
+      setDailyChoresChecked(newDailyChoresChecked);
+    }
+
+    // Populate medication compliance checkboxes
+    if (report.medicationCompliance) {
+      const newMedicationChecked = initCheckState(labels.medicationCompliance.slice(1));
+
+      if (report.medicationCompliance.yes) {
+        newMedicationChecked[0][0] = report.medicationCompliance.yes.shift1 || false;
+        newMedicationChecked[0][1] = report.medicationCompliance.yes.shift2 || false;
+        newMedicationChecked[0][2] = report.medicationCompliance.yes.shift3 || false;
+      }
+
+      if (report.medicationCompliance.neededPrompting) {
+        newMedicationChecked[1][0] = report.medicationCompliance.neededPrompting.shift1 || false;
+        newMedicationChecked[1][1] = report.medicationCompliance.neededPrompting.shift2 || false;
+        newMedicationChecked[1][2] = report.medicationCompliance.neededPrompting.shift3 || false;
+      }
+
+      if (report.medicationCompliance.medicationTraining) {
+        newMedicationChecked[2][0] = report.medicationCompliance.medicationTraining.shift1 || false;
+        newMedicationChecked[2][1] = report.medicationCompliance.medicationTraining.shift2 || false;
+        newMedicationChecked[2][2] = report.medicationCompliance.medicationTraining.shift3 || false;
+      }
+
+      setMedicationChecked(newMedicationChecked);
+    }
+
+    // Populate daily intake
+    if (report.dailyIntake) {
+      const newDailyIntake = labels.dailyIntake.slice(1).map(() => Array(3).fill(""));
+
+      if (report.dailyIntake.breakfast) {
+        newDailyIntake[0][0] = report.dailyIntake.breakfast.shift1 || "";
+        newDailyIntake[0][1] = report.dailyIntake.breakfast.shift2 || "";
+        newDailyIntake[0][2] = report.dailyIntake.breakfast.shift3 || "";
+      }
+
+      if (report.dailyIntake.lunch) {
+        newDailyIntake[1][0] = report.dailyIntake.lunch.shift1 || "";
+        newDailyIntake[1][1] = report.dailyIntake.lunch.shift2 || "";
+        newDailyIntake[1][2] = report.dailyIntake.lunch.shift3 || "";
+      }
+
+      if (report.dailyIntake.dinner) {
+        newDailyIntake[2][0] = report.dailyIntake.dinner.shift1 || "";
+        newDailyIntake[2][1] = report.dailyIntake.dinner.shift2 || "";
+        newDailyIntake[2][2] = report.dailyIntake.dinner.shift3 || "";
+      }
+
+      setDailyIntake(newDailyIntake);
+    }
+
+    // Populate staff intervention checkboxes
+    if (report.staffIntervention) {
+      const newStaffInterventionChecked = initCheckState(labels.staffIntervention.slice(1));
+
+      if (report.staffIntervention.supportingEncouragingPositiveFeedback) {
+        newStaffInterventionChecked[0][0] = report.staffIntervention.supportingEncouragingPositiveFeedback.shift1 || false;
+        newStaffInterventionChecked[0][1] = report.staffIntervention.supportingEncouragingPositiveFeedback.shift2 || false;
+        newStaffInterventionChecked[0][2] = report.staffIntervention.supportingEncouragingPositiveFeedback.shift3 || false;
+      }
+
+      if (report.staffIntervention.redirectsDisruptingConversation) {
+        newStaffInterventionChecked[1][0] = report.staffIntervention.redirectsDisruptingConversation.shift1 || false;
+        newStaffInterventionChecked[1][1] = report.staffIntervention.redirectsDisruptingConversation.shift2 || false;
+        newStaffInterventionChecked[1][2] = report.staffIntervention.redirectsDisruptingConversation.shift3 || false;
+      }
+
+      setStaffInterventionChecked(newStaffInterventionChecked);
+    }
+
+    // Populate resident behavior checkboxes
+    if (report.residentBehaviorPerformance) {
+      const newResidentChecked = initCheckState(labels.residentBehavior.slice(1));
+
+      // Map each field to the corresponding checkbox
+      const fieldMapping = {
+        receptiveToInformationFromStaffAndPeers: 0,
+        enthusiasticAndHelpFulToOthers: 1,
+        IdentifiesPotentialSoultionsForProblemSolving: 2,
+        participatesWellInGroupActivities: 3,
+        followsInstructionsWell: 4,
+        destructionOfProperty: 5,
+        physicalAggressionTowardsOthers: 6,
+        temperOutburst: 7,
+        NoncomplianceWithProgramHouseRules: 8,
+        verbalAggressionTowardsPeers: 9,
+        verbalAggressionTwoardsStaff: 10,
+        sexualMisconduct: 11,
+        limitedEyeContact: 12,
+        refuseToProcessWithStaff: 13,
+        InappropiateBehaviorConversation: 14,
+        selfInjuriousBehavior: 15,
+        isolation: 16,
+        bulliesMeanToOthers: 17,
+        peerInteractionIssues: 18,
+        cursingAndProfanity: 19,
+        actsFearful: 20,
+        demandingForAttention: 21,
+        liesAndManipulation: 22,
+        passiveAggressive: 23,
+        stealing: 24,
+        agitatesOthers: 25,
+        suddenMoodChanges: 26,
+        notFollowingDirections: 27,
+        disruptiveBehavior: 28
+      };
+
+      // Loop through each field in the mapping
+      Object.entries(fieldMapping).forEach(([field, index]) => {
+        if (report.residentBehaviorPerformance[field]) {
+          newResidentChecked[index][0] = report.residentBehaviorPerformance[field].shift1 || false;
+          newResidentChecked[index][1] = report.residentBehaviorPerformance[field].shift2 || false;
+          newResidentChecked[index][2] = report.residentBehaviorPerformance[field].shift3 || false;
+        }
+      });
+
+      setResidentChecked(newResidentChecked);
+    }
+
+    // Populate recreational/therapeutic activity checkboxes and radios
+    if (report.recTherapeuticActivity) {
+
+      // Set checkboxes
+      const newRecChecked = initCheckState(labels.recTherapeutic.slice(1));
+
+      if (report.recTherapeuticActivity.activityExerciseTrainer) {
+        newRecChecked[0][0] = report.recTherapeuticActivity.activityExerciseTrainer.shift1 || false;
+        newRecChecked[0][1] = report.recTherapeuticActivity.activityExerciseTrainer.shift2 || false;
+        newRecChecked[0][2] = report.recTherapeuticActivity.activityExerciseTrainer.shift3 || false;
+      }
+
+      if (report.recTherapeuticActivity.whyTherapeutic) {
+        newRecChecked[3][0] = report.recTherapeuticActivity.whyTherapeutic.shift1 || false;
+        newRecChecked[3][1] = report.recTherapeuticActivity.whyTherapeutic.shift2 || false;
+        newRecChecked[3][2] = report.recTherapeuticActivity.whyTherapeutic.shift3 || false;
+      }
+
+      if (report.recTherapeuticActivity.physicalFitnessPeer) {
+        newRecChecked[4][0] = report.recTherapeuticActivity.physicalFitnessPeer.shift1 || false;
+        newRecChecked[4][1] = report.recTherapeuticActivity.physicalFitnessPeer.shift2 || false;
+        newRecChecked[4][2] = report.recTherapeuticActivity.physicalFitnessPeer.shift3 || false;
+      }
+
+      setRecChecked(newRecChecked);
+
+      // Set radio buttons
+      const newRecActivityRadios = [
+        ["", "", ""],
+        ["", "", ""]
+      ];
+
+      if (report.recTherapeuticActivity.participation) {
+        newRecActivityRadios[0][0] = report.recTherapeuticActivity.participation.shift1 || "";
+        newRecActivityRadios[0][1] = report.recTherapeuticActivity.participation.shift2 || "";
+        newRecActivityRadios[0][2] = report.recTherapeuticActivity.participation.shift3 || "";
+      }
+
+      if (report.recTherapeuticActivity.peerInteraction) {
+        newRecActivityRadios[1][0] = report.recTherapeuticActivity.peerInteraction.shift1 || "";
+        newRecActivityRadios[1][1] = report.recTherapeuticActivity.peerInteraction.shift2 || "";
+        newRecActivityRadios[1][2] = report.recTherapeuticActivity.peerInteraction.shift3 || "";
+      }
+
+      setRecActivityRadios(newRecActivityRadios);
+    }
+
+    // Populate timeline
+    if (report.timeline && Array.isArray(report.timeline)) {
+      const newTimeline = labels.timeTable.map(() => Array(3).fill(""));
+
+      report.timeline.forEach((entry, index) => {
+        if (index < newTimeline.length) {
+          newTimeline[index][0] = entry.shift1 || "";
+          newTimeline[index][1] = entry.shift2 || "";
+          newTimeline[index][2] = entry.shift3 || "";
+        }
+      });
+
+      setTimeline(newTimeline);
+    }
+  }
+
   // Debug log for props and state
   useEffect(() => {
     // Skip this effect if the form has been saved
@@ -265,286 +552,10 @@ const DailyProgressTwo = ({ valuesSet, formData: propFormData, userObj: propUser
         setShiftCount(propFormData.shiftCount);
       }
 
-      // Populate checkbox states from propFormData
-      if (propFormData.levelOfPrecaution) {
-        const newChecked = initCheckState(labels.levelOfPrecaution.slice(1));
-
-        // Handle if levelOfPrecaution is a string
-        if (typeof propFormData.levelOfPrecaution === 'string') {
-          // Initialize an empty object structure
-          propFormData.levelOfPrecaution = {
-            visuals: { shift1: false, shift2: false, shift3: false },
-            suicidal: { shift1: false, shift2: false, shift3: false },
-            homicidal: { shift1: false, shift2: false, shift3: false },
-            oneToOne: { shift1: false, shift2: false, shift3: false },
-            awol: { shift1: false, shift2: false, shift3: false }
-          };
-        }
-
-        // Map the data to the checkboxes
-        if (propFormData.levelOfPrecaution.visuals) {
-          newChecked[0][0] = propFormData.levelOfPrecaution.visuals.shift1 || false;
-          newChecked[0][1] = propFormData.levelOfPrecaution.visuals.shift2 || false;
-          newChecked[0][2] = propFormData.levelOfPrecaution.visuals.shift3 || false;
-        }
-
-        if (propFormData.levelOfPrecaution.suicidal) {
-          newChecked[1][0] = propFormData.levelOfPrecaution.suicidal.shift1 || false;
-          newChecked[1][1] = propFormData.levelOfPrecaution.suicidal.shift2 || false;
-          newChecked[1][2] = propFormData.levelOfPrecaution.suicidal.shift3 || false;
-        }
-
-        if (propFormData.levelOfPrecaution.homicidal) {
-          newChecked[2][0] = propFormData.levelOfPrecaution.homicidal.shift1 || false;
-          newChecked[2][1] = propFormData.levelOfPrecaution.homicidal.shift2 || false;
-          newChecked[2][2] = propFormData.levelOfPrecaution.homicidal.shift3 || false;
-        }
-
-        if (propFormData.levelOfPrecaution.oneToOne) {
-          newChecked[3][0] = propFormData.levelOfPrecaution.oneToOne.shift1 || false;
-          newChecked[3][1] = propFormData.levelOfPrecaution.oneToOne.shift2 || false;
-          newChecked[3][2] = propFormData.levelOfPrecaution.oneToOne.shift3 || false;
-        }
-
-        if (propFormData.levelOfPrecaution.awol) {
-          newChecked[4][0] = propFormData.levelOfPrecaution.awol.shift1 || false;
-          newChecked[4][1] = propFormData.levelOfPrecaution.awol.shift2 || false;
-          newChecked[4][2] = propFormData.levelOfPrecaution.awol.shift3 || false;
-        }
-
-        setChecked(newChecked);
-      }
-
-      // Populate hygiene checkboxes
-      if (propFormData.hygieneCompleted) {
-        const newHygieneChecked = initCheckState(labels.hygiene.slice(1));
-
-        if (propFormData.hygieneCompleted.yes) {
-          newHygieneChecked[0][0] = propFormData.hygieneCompleted.yes.shift1 || false;
-          newHygieneChecked[0][1] = propFormData.hygieneCompleted.yes.shift2 || false;
-          newHygieneChecked[0][2] = propFormData.hygieneCompleted.yes.shift3 || false;
-        }
-
-        if (propFormData.hygieneCompleted.refused) {
-          newHygieneChecked[1][0] = propFormData.hygieneCompleted.refused.shift1 || false;
-          newHygieneChecked[1][1] = propFormData.hygieneCompleted.refused.shift2 || false;
-          newHygieneChecked[1][2] = propFormData.hygieneCompleted.refused.shift3 || false;
-        }
-
-        if (propFormData.hygieneCompleted.needAssistance) {
-          newHygieneChecked[2][0] = propFormData.hygieneCompleted.needAssistance.shift1 || false;
-          newHygieneChecked[2][1] = propFormData.hygieneCompleted.needAssistance.shift2 || false;
-          newHygieneChecked[2][2] = propFormData.hygieneCompleted.needAssistance.shift3 || false;
-        }
-
-        setHygieneChecked(newHygieneChecked);
-      }
-
-      // Populate daily chores checkboxes
-      if (propFormData.dailyChoresCompleted) {
-        const newDailyChoresChecked = initCheckState(labels.dailyChores.slice(1));
-
-        if (propFormData.dailyChoresCompleted.yes) {
-          newDailyChoresChecked[0][0] = propFormData.dailyChoresCompleted.yes.shift1 || false;
-          newDailyChoresChecked[0][1] = propFormData.dailyChoresCompleted.yes.shift2 || false;
-          newDailyChoresChecked[0][2] = propFormData.dailyChoresCompleted.yes.shift3 || false;
-        }
-
-        if (propFormData.dailyChoresCompleted.neededPrompting) {
-          newDailyChoresChecked[1][0] = propFormData.dailyChoresCompleted.neededPrompting.shift1 || false;
-          newDailyChoresChecked[1][1] = propFormData.dailyChoresCompleted.neededPrompting.shift2 || false;
-          newDailyChoresChecked[1][2] = propFormData.dailyChoresCompleted.neededPrompting.shift3 || false;
-        }
-
-        if (propFormData.dailyChoresCompleted.refused) {
-          newDailyChoresChecked[2][0] = propFormData.dailyChoresCompleted.refused.shift1 || false;
-          newDailyChoresChecked[2][1] = propFormData.dailyChoresCompleted.refused.shift2 || false;
-          newDailyChoresChecked[2][2] = propFormData.dailyChoresCompleted.refused.shift3 || false;
-        }
-
-        setDailyChoresChecked(newDailyChoresChecked);
-      }
-
-      // Populate medication compliance checkboxes
-      if (propFormData.medicationCompliance) {
-        const newMedicationChecked = initCheckState(labels.medicationCompliance.slice(1));
-
-        if (propFormData.medicationCompliance.yes) {
-          newMedicationChecked[0][0] = propFormData.medicationCompliance.yes.shift1 || false;
-          newMedicationChecked[0][1] = propFormData.medicationCompliance.yes.shift2 || false;
-          newMedicationChecked[0][2] = propFormData.medicationCompliance.yes.shift3 || false;
-        }
-
-        if (propFormData.medicationCompliance.neededPrompting) {
-          newMedicationChecked[1][0] = propFormData.medicationCompliance.neededPrompting.shift1 || false;
-          newMedicationChecked[1][1] = propFormData.medicationCompliance.neededPrompting.shift2 || false;
-          newMedicationChecked[1][2] = propFormData.medicationCompliance.neededPrompting.shift3 || false;
-        }
-
-        if (propFormData.medicationCompliance.medicationTraining) {
-          newMedicationChecked[2][0] = propFormData.medicationCompliance.medicationTraining.shift1 || false;
-          newMedicationChecked[2][1] = propFormData.medicationCompliance.medicationTraining.shift2 || false;
-          newMedicationChecked[2][2] = propFormData.medicationCompliance.medicationTraining.shift3 || false;
-        }
-
-        setMedicationChecked(newMedicationChecked);
-      }
-
-      // Populate daily intake
-      if (propFormData.dailyIntake) {
-        const newDailyIntake = labels.dailyIntake.slice(1).map(() => Array(3).fill(""));
-
-        if (propFormData.dailyIntake.breakfast) {
-          newDailyIntake[0][0] = propFormData.dailyIntake.breakfast.shift1 || "";
-          newDailyIntake[0][1] = propFormData.dailyIntake.breakfast.shift2 || "";
-          newDailyIntake[0][2] = propFormData.dailyIntake.breakfast.shift3 || "";
-        }
-
-        if (propFormData.dailyIntake.lunch) {
-          newDailyIntake[1][0] = propFormData.dailyIntake.lunch.shift1 || "";
-          newDailyIntake[1][1] = propFormData.dailyIntake.lunch.shift2 || "";
-          newDailyIntake[1][2] = propFormData.dailyIntake.lunch.shift3 || "";
-        }
-
-        if (propFormData.dailyIntake.dinner) {
-          newDailyIntake[2][0] = propFormData.dailyIntake.dinner.shift1 || "";
-          newDailyIntake[2][1] = propFormData.dailyIntake.dinner.shift2 || "";
-          newDailyIntake[2][2] = propFormData.dailyIntake.dinner.shift3 || "";
-        }
-
-        setDailyIntake(newDailyIntake);
-      }
-
-      // Populate staff intervention checkboxes
-      if (propFormData.staffIntervention) {
-        const newStaffInterventionChecked = initCheckState(labels.staffIntervention.slice(1));
-
-        if (propFormData.staffIntervention.supportingEncouragingPositiveFeedback) {
-          newStaffInterventionChecked[0][0] = propFormData.staffIntervention.supportingEncouragingPositiveFeedback.shift1 || false;
-          newStaffInterventionChecked[0][1] = propFormData.staffIntervention.supportingEncouragingPositiveFeedback.shift2 || false;
-          newStaffInterventionChecked[0][2] = propFormData.staffIntervention.supportingEncouragingPositiveFeedback.shift3 || false;
-        }
-
-        if (propFormData.staffIntervention.redirectsDisruptingConversation) {
-          newStaffInterventionChecked[1][0] = propFormData.staffIntervention.redirectsDisruptingConversation.shift1 || false;
-          newStaffInterventionChecked[1][1] = propFormData.staffIntervention.redirectsDisruptingConversation.shift2 || false;
-          newStaffInterventionChecked[1][2] = propFormData.staffIntervention.redirectsDisruptingConversation.shift3 || false;
-        }
-
-        setStaffInterventionChecked(newStaffInterventionChecked);
-      }
-
-      // Populate resident behavior checkboxes
-      if (propFormData.residentBehaviorPerformance) {
-        const newResidentChecked = initCheckState(labels.residentBehavior.slice(1));
-
-        // Map each field to the corresponding checkbox
-        const fieldMapping = {
-          receptiveToInformationFromStaffAndPeers: 0,
-          enthusiasticAndHelpFulToOthers: 1,
-          IdentifiesPotentialSoultionsForProblemSolving: 2,
-          participatesWellInGroupActivities: 3,
-          followsInstructionsWell: 4,
-          destructionOfProperty: 5,
-          physicalAggressionTowardsOthers: 6,
-          temperOutburst: 7,
-          NoncomplianceWithProgramHouseRules: 8,
-          verbalAggressionTowardsPeers: 9,
-          verbalAggressionTwoardsStaff: 10,
-          sexualMisconduct: 11,
-          limitedEyeContact: 12,
-          refuseToProcessWithStaff: 13,
-          InappropiateBehaviorConversation: 14,
-          selfInjuriousBehavior: 15,
-          isolation: 16,
-          bulliesMeanToOthers: 17,
-          peerInteractionIssues: 18,
-          cursingAndProfanity: 19,
-          actsFearful: 20,
-          demandingForAttention: 21,
-          liesAndManipulation: 22,
-          passiveAggressive: 23,
-          stealing: 24,
-          agitatesOthers: 25,
-          suddenMoodChanges: 26,
-          notFollowingDirections: 27,
-          disruptiveBehavior: 28
-        };
-
-        // Loop through each field in the mapping
-        Object.entries(fieldMapping).forEach(([field, index]) => {
-          if (propFormData.residentBehaviorPerformance[field]) {
-            newResidentChecked[index][0] = propFormData.residentBehaviorPerformance[field].shift1 || false;
-            newResidentChecked[index][1] = propFormData.residentBehaviorPerformance[field].shift2 || false;
-            newResidentChecked[index][2] = propFormData.residentBehaviorPerformance[field].shift3 || false;
-          }
-        });
-
-        setResidentChecked(newResidentChecked);
-      }
-
-      // Populate recreational/therapeutic activity checkboxes and radios
-      if (propFormData.recTherapeuticActivity) {
-
-        // Set checkboxes
-        const newRecChecked = initCheckState(labels.recTherapeutic.slice(1));
-
-        if (propFormData.recTherapeuticActivity.activityExerciseTrainer) {
-          newRecChecked[0][0] = propFormData.recTherapeuticActivity.activityExerciseTrainer.shift1 || false;
-          newRecChecked[0][1] = propFormData.recTherapeuticActivity.activityExerciseTrainer.shift2 || false;
-          newRecChecked[0][2] = propFormData.recTherapeuticActivity.activityExerciseTrainer.shift3 || false;
-        }
-
-        if (propFormData.recTherapeuticActivity.whyTherapeutic) {
-          newRecChecked[3][0] = propFormData.recTherapeuticActivity.whyTherapeutic.shift1 || false;
-          newRecChecked[3][1] = propFormData.recTherapeuticActivity.whyTherapeutic.shift2 || false;
-          newRecChecked[3][2] = propFormData.recTherapeuticActivity.whyTherapeutic.shift3 || false;
-        }
-
-        if (propFormData.recTherapeuticActivity.physicalFitnessPeer) {
-          newRecChecked[4][0] = propFormData.recTherapeuticActivity.physicalFitnessPeer.shift1 || false;
-          newRecChecked[4][1] = propFormData.recTherapeuticActivity.physicalFitnessPeer.shift2 || false;
-          newRecChecked[4][2] = propFormData.recTherapeuticActivity.physicalFitnessPeer.shift3 || false;
-        }
-
-        setRecChecked(newRecChecked);
-
-        // Set radio buttons
-        const newRecActivityRadios = [
-          ["", "", ""],
-          ["", "", ""]
-        ];
-
-        if (propFormData.recTherapeuticActivity.participation) {
-          newRecActivityRadios[0][0] = propFormData.recTherapeuticActivity.participation.shift1 || "";
-          newRecActivityRadios[0][1] = propFormData.recTherapeuticActivity.participation.shift2 || "";
-          newRecActivityRadios[0][2] = propFormData.recTherapeuticActivity.participation.shift3 || "";
-        }
-
-        if (propFormData.recTherapeuticActivity.peerInteraction) {
-          newRecActivityRadios[1][0] = propFormData.recTherapeuticActivity.peerInteraction.shift1 || "";
-          newRecActivityRadios[1][1] = propFormData.recTherapeuticActivity.peerInteraction.shift2 || "";
-          newRecActivityRadios[1][2] = propFormData.recTherapeuticActivity.peerInteraction.shift3 || "";
-        }
-
-        setRecActivityRadios(newRecActivityRadios);
-      }
-
-      // Populate timeline
-      if (propFormData.timeline && Array.isArray(propFormData.timeline)) {
-        const newTimeline = labels.timeTable.map(() => Array(3).fill(""));
-
-        propFormData.timeline.forEach((entry, index) => {
-          if (index < newTimeline.length) {
-            newTimeline[index][0] = entry.shift1 || "";
-            newTimeline[index][1] = entry.shift2 || "";
-            newTimeline[index][2] = entry.shift3 || "";
-          }
-        });
-
-        setTimeline(newTimeline);
-      }
+      loadSections(propFormData);
     }
+    // Runs when the report changes; loadSections only calls state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [valuesSet, propFormData]);
 
   const handleFieldInputDate = (event) => {
@@ -842,16 +853,23 @@ const DailyProgressTwo = ({ valuesSet, formData: propFormData, userObj: propUser
       selectedShifts[idx];
   };
 
-  // Shifts sign independently: one valid signature is enough to submit, and an unsigned
-  // shift never blocks another. Admins are flagged about the gaps instead.
-const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).some(idx => isSignatureValid(idx));
+  // The AM and PM shifts must both be signed before the report can be
+  // submitted (the server enforces the same rule); NOC doesn't block it.
+  const missingRequiredShifts = () => [0, 1].filter((idx) => !isSignatureValid(idx));
+  const hasRequiredSignatures = () => missingRequiredShifts().length === 0;
+  const missingSignaturesMessage = () => {
+    const missing = missingRequiredShifts().map((idx) => ["AM", "PM"][idx]);
+    return missing.length === 2
+      ? "The AM and PM shifts must both be signed before submission."
+      : `The ${missing[0]} shift must be signed before submission.`;
+  };
   // ----- SAVE / SUBMIT -----
   const handleSave = async (action) => {
     try {
       // Validate all signatures are present if submitting
 
-      if (action === "submit" && !hasAnyValidSignature()) {
-        alert("At least one shift signature (with initials and title) must be completed before submission.");
+      if (action === "submit" && !hasRequiredSignatures()) {
+        alert(`${missingSignaturesMessage()} Each signature needs initials and a title. Please select "Finish Later" to save progress.`);
         return;
       }
 
@@ -1012,6 +1030,8 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
 
       // Prepare to save the form data
 
+      // Set when this save finds a shift was signed by someone else meanwhile.
+      let lockNotice = "";
       if (reportId) {
         // Update existing report
         const { data: updatedReport } = await axios.put(
@@ -1038,9 +1058,14 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
           setShiftCount(updatedReport.shiftCount);
         }
 
-        // Preserve checkbox states - we'll use the current state since the server response
-        // doesn't include the checkbox states in the same format
-        // This prevents the form from being cleared after saving
+        // Reload every section from what was actually saved. A shift signed
+        // by someone else after this form was opened is locked, and the
+        // server kept its stored values rather than this form's edits.
+        loadSections(updatedReport);
+        lockNotice = signedElsewhereNotice(
+          payload.signatureSection.signatures,
+          updatedReport.signatureSection
+        );
 
         // If doUpdateFormDates is provided (from ShowFormContainer), call it
         if (doUpdateFormDates) {
@@ -1078,7 +1103,8 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
 
       // Show success message
       const savedMessage =
-        action === "submit" ? "Form submitted successfully! Status set to COMPLETED." : "Draft saved successfully!";
+        (action === "submit" ? "Form submitted successfully! Status set to COMPLETED." : "Draft saved successfully!") +
+        (lockNotice ? `\n\n${lockNotice}` : "");
       // Re-check at save time so a report filed since the last check isn't nagged about
       const latestSirStatus = sirBehaviorsSelected.length > 0 ? await fetchSirStatus() : "done";
       if (latestSirStatus === "done") {
@@ -1109,6 +1135,16 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
   };
 
   const isLocked = !formData.childSelected;
+
+  // A signed shift's column, summary and timeline entries are locked for
+  // everyone but admin-level roles (the server enforces the same rule -
+  // utils/dailyProgressShiftLock.js). formData, not propFormData, so a
+  // signature saved earlier in this session locks its shift straight away.
+  const lockedShifts = lockedShiftIndexes(formData?.signatureSection, effectiveUserObj);
+  // The banner only names shifts the form is showing (a 2-shift report can
+  // still hold an old NOC signature).
+  const shownLockedShifts = lockedShifts.filter((i) => i < shiftCount);
+  const isShiftLocked = (colIndex) => isLocked || lockedShifts.includes(colIndex);
 
   // Back-dating an already-saved report is admin/supervisor-only (see
   // utils/applyCreateDateEdit.js server-side) - direct care staff can
@@ -1230,6 +1266,13 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
 
         {/* Main Form Sections */}
         <Form className="d-flex flex-column align-items-center">
+          {shownLockedShifts.length > 0 && (
+            <div className="alert alert-info alert-inline hide-on-print" role="status" style={{ width: "650px", marginTop: "12px" }}>
+              {joinShiftNames(shownLockedShifts)}{" "}
+              {shownLockedShifts.length > 1 ? "shifts have" : "shift has"} been signed, so{" "}
+              {shownLockedShifts.length > 1 ? "their" : "its"} entries are locked. Only an admin can change them.
+            </div>
+          )}
           {[
             // Remove the title prop to prevent it from being passed to ShiftTable
             { labels: labels.levelOfPrecaution, checkState: checked, toggleFn: toggleLevelOfPrecaution },
@@ -1252,6 +1295,7 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
                   timeline={timeline}
                   setTimeline={setTimeline}
                   isLocked={isLocked}
+                  isShiftLocked={isShiftLocked}
                   shiftCount={shiftCount}
                 />
                 {section.showSirReminder && sirBehaviorsSelected.length > 0 && sirStatus !== "done" && (
@@ -1282,7 +1326,7 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
             </div>
           ))}
 
-          <ShiftSummary shiftSummary={shiftSummary} setShiftSummary={setShiftSummary} isLocked={isLocked} shiftCount={shiftCount} />
+          <ShiftSummary shiftSummary={shiftSummary} setShiftSummary={setShiftSummary} isLocked={isLocked} isShiftLocked={isShiftLocked} shiftCount={shiftCount} />
           <ClothingDescription clothingDescription={clothingDescription} setClothingDescription={setClothingDescription} isLocked={isLocked}/>
           <SignatureSection
             sigRefs={sigRefs}
@@ -1299,7 +1343,8 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
             valuesSet={valuesSet}
             propFormData={propFormData}
             isSignatureValid={isSignatureValid}
-            hasAnyValidSignature={hasAnyValidSignature}
+            hasRequiredSignatures={hasRequiredSignatures}
+            missingSignaturesMessage={missingSignaturesMessage}
             effectiveUserObj={effectiveUserObj}
             currentShift={currentShift}
             isLocked={isLocked}
@@ -1323,8 +1368,8 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
               style={{ width: "48%" }}
               onClick={() => handleSave("submit")}
               title={
-                !hasAnyValidSignature()
-                  ? "At least one shift signature must be completed before submission"
+                !hasRequiredSignatures()
+                  ? missingSignaturesMessage()
                   : "Submit form"
               }
             >
@@ -1338,7 +1383,10 @@ const hasAnyValidSignature = () => [0, 1, 2].slice(0, shiftCount === 2 ? 2 : 3).
 };
 
 // ---- ShiftTable ----
-const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [], onRadioChange, recActivityRadios, setRecActivityRadios, timeline, setTimeline, isLocked, shiftCount = 3 }) => {
+const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [], onRadioChange, recActivityRadios, setRecActivityRadios, timeline, setTimeline, isLocked, isShiftLocked, shiftCount = 3 }) => {
+  // Per column: locked when the whole form is (no child yet) or that shift
+  // is signed.
+  const columnLocked = (colIndex) => (isShiftLocked ? isShiftLocked(colIndex) : isLocked);
   const visibleShifts = shiftCount === 2 ? 2 : 3;
   const rowRefs = useRef([]);
   const [rowHeights, setRowHeights] = useState([]);
@@ -1441,6 +1489,7 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
 
             {/* Cells */}
             {Array.from({ length: visibleShifts }).map((_, colIndex) => {
+              const cellLocked = columnLocked(colIndex);
               const sharedStyle = {
                 width: BOX_WIDTH,
                 height: rowHeight,
@@ -1471,13 +1520,13 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
                 if (labels[0] === "9:00PM") {
                   return (
                     <input
-                      disabled={isLocked}
+                      disabled={cellLocked}
                       key={colIndex}
                       type="text"
                       style={sharedStyle}
                       value={timeline[rowIndex]?.[colIndex] || ""}
                       onChange={(e) => {
-                        if(isLocked) return;
+                        if(cellLocked) return;
                         const val = e.target.value;
                         setTimeline((prev) => {
                           const updated = [...prev];
@@ -1498,11 +1547,11 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
                   const intakeRowIndex = rowIndex - 1; // subtract 1 because first row is header
                   return (
                     <select
-                      disabled={isLocked}
+                      disabled={cellLocked}
                       key={colIndex}
                       value={checkState[intakeRowIndex]?.[colIndex] || ""}
                       onChange={(e) => {
-                        if(isLocked) return; 
+                        if(cellLocked) return; 
                         onRadioChange(intakeRowIndex, colIndex, e.target.value)}}
                       style={{ ...sharedStyle, backgroundColor: "#fff" }}
                     >
@@ -1545,11 +1594,11 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
 
                 return (
                   <select
-                    disabled={isLocked}
+                    disabled={cellLocked}
                     key={colIndex}
                     value={valueArray?.[colIndex] || ""}
                     onChange={(e) => {
-                      if(isLocked) return;
+                      if(cellLocked) return;
                       setterFn && setterFn(colIndex, e.target.value)}}
                     style={{ ...sharedStyle, backgroundColor: "#fff" }}
                   >
@@ -1566,14 +1615,14 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
               return (
                 <div
                   key={colIndex}
-                  onClick={() => { if (isLocked) return; toggleFn && toggleFn(rowIndex - 1, colIndex)}}
+                  onClick={() => { if (cellLocked) return; toggleFn && toggleFn(rowIndex - 1, colIndex)}}
                   style={{
                     ...sharedStyle,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    cursor: isLocked ? "not-allowed" : "pointer",
-                    opacity: isLocked ? 0.5 : 1,
+                    cursor: cellLocked ? "not-allowed" : "pointer",
+                    opacity: cellLocked ? 0.5 : 1,
                     backgroundColor: isChecked ? "#d4edda" : "#fff",
                     fontSize: "18px",
                   }}
@@ -1590,14 +1639,16 @@ const ShiftTable = ({ labels, checkState, toggleFn, isRadio = false, options = [
 };
 
 // ---- ShiftSummary ----
-const ShiftSummary = ({ shiftSummary, setShiftSummary, isLocked, shiftCount = 3 }) => {
+const ShiftSummary = ({ shiftSummary, setShiftSummary, isLocked, isShiftLocked, shiftCount = 3 }) => {
   const shiftKeys = { "1st": "shift1", "2nd": "shift2", "3rd": "shift3" };
   const visibleShifts = shiftCount === 2 ? 2 : 3;
   return (
     <div className="d-flex justify-content-center" style={{ width: "100%" }}>
       <div style={{ border: "1px solid #ccc", borderRadius: "4px", padding: "15px", width: "650px", backgroundColor: "#f8f9fa", marginTop: "20px" }}>
         <div style={{ fontWeight: "600", fontSize: "16px", marginBottom: "10px", textAlign: "center" }}>Shift Summary</div>
-        {["1st", "2nd", "3rd"].slice(0, visibleShifts).map((shift) => (
+        {["1st", "2nd", "3rd"].slice(0, visibleShifts).map((shift, colIndex) => {
+          const summaryLocked = isShiftLocked ? isShiftLocked(colIndex) : isLocked;
+          return (
           <div key={shift} style={{ marginBottom: "10px" }}>
             <label style={{ fontWeight: "500", marginBottom: "5px" }}>{shift} Shift:</label>
             <textarea 
@@ -1605,15 +1656,16 @@ const ShiftSummary = ({ shiftSummary, setShiftSummary, isLocked, shiftCount = 3 
               style={{resize:"vertical", minHeight:"60px"}} 
               className="form-control" 
               value={shiftSummary ? shiftSummary[shiftKeys[shift]] || "" : ""} 
-              disabled={isLocked}
+              disabled={summaryLocked}
               onChange={(e) => {
-                if (isLocked) return;
+                if (summaryLocked) return;
                 const val = e?.target?.value || "";
                 setShiftSummary((prev) => ({ ...(prev || { shift1: "", shift2: "", shift3: "" }), [shiftKeys[shift]]: val }));
               }} 
             />
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
@@ -1664,7 +1716,8 @@ const SignatureSection = ({
   valuesSet,
   propFormData,
   isSignatureValid,
-  hasAnyValidSignature,
+  hasRequiredSignatures,
+  missingSignaturesMessage,
   effectiveUserObj,
   currentShift,
   isLocked,
@@ -1964,10 +2017,10 @@ const SignatureSection = ({
             </div>
           )}
           {formData.status !== "COMPLETED" && (
-            <div style={{ fontSize: "14px", color: hasAnyValidSignature() ? "green" : "red", marginTop: "5px" }}>
-              {hasAnyValidSignature()
-                ? "✓ Ready for submission - each shift signs for itself, so unsigned shifts don't block this"
-                : "⚠️ At least one shift signature is required before submission"}
+            <div style={{ fontSize: "14px", color: hasRequiredSignatures() ? "green" : "red", marginTop: "5px" }}>
+              {hasRequiredSignatures()
+                ? "✓ Ready for submission - the AM and PM shifts are signed"
+                : `⚠️ ${missingSignaturesMessage()}`}
             </div>
           )}
         </div>

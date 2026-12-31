@@ -28,6 +28,22 @@ function containsMongoOperatorKey(obj) {
   );
 }
 
+// A key containing "." is a path into the document, not a field name: sent
+// as { "shiftSummary.shift1": "x" }, Mongoose sets just that nested path, so
+// a route that guards whole top-level sections (for example the signed-shift
+// lock in utils/dailyProgressShiftLock.js) never sees it. No form field name
+// contains a dot, so any such key, at any depth, is rejected.
+// Nesting deeper than any form uses is treated as containing one (rejected),
+// so the depth limit can't be used to slip a dotted key past.
+function containsDottedKey(value, depth = 0) {
+  if (value === null || typeof value !== "object") return false;
+  if (depth > 20) return true;
+  if (Array.isArray(value)) return value.some((v) => containsDottedKey(v, depth + 1));
+  return Object.keys(value).some(
+    (key) => key.includes(".") || containsDottedKey(value[key], depth + 1)
+  );
+}
+
 const MONGO_OPERATOR_ERROR = "Invalid update payload.";
 
-module.exports = { containsMongoOperatorKey, MONGO_OPERATOR_ERROR };
+module.exports = { containsMongoOperatorKey, containsDottedKey, MONGO_OPERATOR_ERROR };
